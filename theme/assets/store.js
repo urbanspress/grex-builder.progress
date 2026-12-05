@@ -538,7 +538,7 @@ export function createBuilderStore(initialDoc, options = {}) {
         lastAiActorNotice.set({
           actor: record.actor,
           slot: rawCommand.slot,
-          summary: rawCommand.summary || "Updated by Groxy AI",
+          summary: rawCommand.summary || "Updated by Grex AI",
           timestamp: record.timestamp,
         });
       } else if (rawCommand.type === "upsertClass") {
@@ -916,7 +916,7 @@ export function createBuilderStore(initialDoc, options = {}) {
 
     const raw = payload && typeof payload === "object" && payload.arguments ? payload.arguments : payload;
     const actor = typeof meta.actor === "string" && meta.actor ? meta.actor : String(raw.actor || "groxy-ai");
-    const summary = String(raw.summary || "Updated by Groxy AI");
+    const summary = String(raw.summary || "Updated by Grex AI");
 
     const record = dispatch(
       {

@@ -21,8 +21,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-GRAB_BIN = Path(os.environ.get("GRAB_BIN", r"C:\Development\GRAB\dist\grab-windows-amd64.exe"))
-GRABLAB_DIR = Path(os.environ.get("GRABLAB_DIR", r"C:\Development\grablab-cms"))
+GRAB_BIN = Path(os.environ.get("GRAB_BIN", r"C:\Development\grab.progress\dist\grab-windows-amd64.exe"))
+GRABLAB_DIR = Path(os.environ.get("GRABLAB_DIR", r"C:\Development\grablab-cms.progress"))
 
 
 def run_cmd(args, cwd=None, env=None, check=True):

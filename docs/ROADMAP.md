@@ -9,7 +9,7 @@
 - **Exclusive `mode: "visual"` Theme Package:** Valid GrabLab `theme.json` (`"mode": "visual"`, `"engine": "grex-visual"`) that deactivates any prior theme upon 1-click activation and takes 100% exclusive template rendering control.
 - **Reactive `Grex JS` Editor Store (`createBuilderStore`):** Signal-backed document tree, selection state, dirty/draft tracking, and `validateElementNode()` / `auditAccessibility()` live diagnostics (zero Vue/Pinia).
 - **20-Element Palette & Structure Tree:** Drag-and-drop / click-to-insert palette from `grex.elements.json` with semantic tag selection (`section`, `header`, `main`, `article`, `aside`, `footer`) and zero wrapper `<div>` bloat.
-- **Deterministic Undo/Redo Command Stack:** Serializable command history (`insert`, `move`, `updateProps`, `updateStyles`, `delete`, `replaceTree`) designed for both human designers and **Groxy AI** (`grab mcp`).
+- **Deterministic Undo/Redo Command Stack:** Serializable command history (`insert`, `move`, `updateProps`, `updateStyles`, `delete`, `replaceTree`) designed for both human designers and **Grex AI** (`grab mcp`).
 - **Split-Screen `GrexPreviewBridge` & Draft/Publish Sync:** Origin-checked live patching in browser memory, **Save Draft** to GrabLab `use data`, and **Publish** with `use cache` invalidation + `/static/grex/` CSS output.
 
 ---

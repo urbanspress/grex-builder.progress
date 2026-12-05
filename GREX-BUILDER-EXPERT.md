@@ -37,6 +37,6 @@ This checklist defines the **never-break invariants** for **Grex Theme Builder**
 
 ---
 
-## 4. Deterministic Command History for Groxy AI
+## 4. Deterministic Command History for Grex AI
 - **Structured Command Stack:** Every canvas mutation (insert, move, reorder, update props, update tokens/styles, delete, replace) MUST execute as a deterministic, reversible command object (`execute` / `undo` / `redo`) inside `createBuilderStore`.
-- **AI Parity (`grab mcp` / `/api/mcp`):** Because every mutation is a serializable command validated against `grex.elements.json`, **Groxy AI** can inspect, compose, and undo/redo layouts safely alongside human designers without corrupting state or bypassing `validateElementNode()` and `auditAccessibility()`.
+- **AI Parity (`grab mcp` / `/api/mcp`):** Because every mutation is a serializable command validated against `grex.elements.json`, **Grex AI** can inspect, compose, and undo/redo layouts safely alongside human designers without corrupting state or bypassing `validateElementNode()` and `auditAccessibility()`.

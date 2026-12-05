@@ -12,7 +12,7 @@ It packages and installs as a first-class, exclusive `mode: "visual"` theme insi
 ## Key Architecture Pillars
 1. **Exclusive `mode: "visual"` GrabLab Theme:** Ships with `theme/theme.json` (`"mode": "visual"`, `"engine": "grex-visual"`) and zero-`<div>` `.grab.html` template shells — never a third-party plugin.
 2. **Pure `Grex JS v1.0.0` Reactive Studio:** Signal-driven state (`createBuilderStore`), 20-element catalog (`grex.elements.json`), `validateElementNode()`, and live `auditAccessibility()` WCAG AA checks.
-3. **Deterministic Undo/Redo Command Stack:** Serializable mutation commands (`createCommandStack`) shared safely by human designers and **Groxy AI** (`grab mcp`).
+3. **Deterministic Undo/Redo Command Stack:** Serializable mutation commands (`createCommandStack`) shared safely by human designers and **Grex AI** (`grab mcp`).
 4. **Fluid Grisp / `--read-only` Docker Sync:** Live split-screen edits patch browser memory via origin-checked `GrexPreviewBridge`; **Save Draft** isolates drafts in `use data`; **Publish** invalidates `use cache` and writes compiled CSS strictly to `/static/grex/` for `server.asset` `?v=<hash>`.
 
 ---

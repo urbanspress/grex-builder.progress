@@ -100,7 +100,7 @@ test("createBuilderStore runs on Grex JS signals and inserts/edits/undoes/redoes
   assert.equal(updatedHeading.styles.base.color, "#0f172a");
   assert.equal(updatedHeading.styles.mobile.padding, "0.5rem");
 
-  // Command stack is 100% JSON-serializable for Groxy AI parity
+  // Command stack is 100% JSON-serializable for Grex AI parity
   const serializedHistory = JSON.parse(JSON.stringify(store.history.get()));
   assert.equal(serializedHistory.undoStack.length, 23);
   assert.equal(serializedHistory.undoStack[21].actor, "groxy-ai");

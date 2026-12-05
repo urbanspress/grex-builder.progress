@@ -5,7 +5,7 @@
 ---
 
 ## 1. Core Invariants
-Before designing, editing, or reviewing any file, read [GREX-BUILDER-EXPERT.md](file:///C:/Development/grex-builder/GREX-BUILDER-EXPERT.md). All four invariant pillars are mandatory.
+Before designing, editing, or reviewing any file, read [GREX-BUILDER-EXPERT.md](file:///C:/Development/grex-builder.progress/GREX-BUILDER-EXPERT.md). All four invariant pillars are mandatory.
 
 ---
 
@@ -51,7 +51,7 @@ Before designing, editing, or reviewing any file, read [GREX-BUILDER-EXPERT.md](
 ### Mandatory Milestone Snapshot Rule
 - **Ecosystem Snapshot Sync:** At the end of every milestone (before closing the milestone or pushing release promotions), every agent MUST run:
   ```powershell
-  powershell -ExecutionPolicy Bypass -File C:\Development\GRAB\scripts\sync-notebook-sources.ps1
+  powershell -ExecutionPolicy Bypass -File C:\Development\grab.progress\scripts\sync-notebook-sources.ps1
   ```
   so `C:\Development\ECOSYSTEM-SNAPSHOT.md` always reflects the latest Git branches, commits, tags, `AGENTS.md`, `*-EXPERT.md`, `HANDOFF.md`, `docs\ROADMAP.md`, and `specifications\*.md` across all discovered `C:\Development\*` repositories.
 
@@ -63,7 +63,7 @@ Before designing, editing, or reviewing any file, read [GREX-BUILDER-EXPERT.md](
   - **`Google Hydrogen (Medium)`:** Pre-implementation specifications (`*-SPEC-*.md`), documentation, governance updates, and single-module edits.
   - **`Google Hydrogen (High)`:** Standard feature milestone implementations (`v0.4.0`, `v1.0.0` build & release).
   - **`Orchestrator (Argon)`:** Second-opinion pre-`v1.0.0` security/DOM/contract audits, multi-repo cross-layer integrations, and complex refactors where Argon-level planning + automated delegation saves tokens.
-  - **`Google Hydrogen (Extra)`:** Reserved for autonomous AI engines (`Groxy AI`), multi-server orchestration (`Gashboard + Grabtaculous + grabman`), and stubborn cross-layer bugs.
+  - **`Google Hydrogen (Extra)`:** Reserved for autonomous AI engines (`Grex AI`), multi-server orchestration (`Gashboard + Grabtaculous + grabman`), and stubborn cross-layer bugs.
 - **Mandatory Pause & Swap Prompt Rule:** Every active AI agent MUST pause at milestone boundaries or before high-risk cross-layer/pre-`v1.0.0` audits and explicitly tell the user when to switch to `Orchestrator (Argon)`, including a clear 1-sentence reason why `Orchestrator (Argon)` is recommended next.
 - **Handoff Rule:** If a core bug or architectural blocker remains unresolved after 2 attempts, stop, revert only your own failed edits, record the state in `HANDOFF.md`, and hand off cleanly.
 

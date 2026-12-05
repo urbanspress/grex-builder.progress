@@ -1,7 +1,7 @@
 /**
  * Grex Theme Builder — Deterministic Undo/Redo Command Stack (v0.1).
  * Every mutation executes as a JSON-serializable command with an exact inverse,
- * shared identically by human designers and Groxy AI (`grab mcp`).
+ * shared identically by human designers and Grex AI (`grab mcp`).
  */
 
 import {
@@ -1002,7 +1002,7 @@ export function executeBuilderCommand(state, rawCommand, meta = {}) {
       type: "applyAiLayout",
       slot,
       nextTree: prevTree,
-      summary: "Revert Groxy AI layout",
+      summary: "Revert Grex AI layout",
       _restore: true,
     };
   }

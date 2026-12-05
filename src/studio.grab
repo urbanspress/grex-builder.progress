@@ -1284,7 +1284,7 @@ route "POST" "/api/mcp/layout" using req
         set actor to raw_act
       end
     end
-    set summary to "Updated by Groxy AI"
+    set summary to "Updated by Grex AI"
     if args has "summary"
       set raw_sum to text.trim using (text.from using (args at "summary"))
       if raw_sum is not ""
