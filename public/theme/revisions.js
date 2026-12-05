@@ -304,3 +304,58 @@ export function computeRevisionDiff(targetSnapshot, currentSnapshot) {
     },
   };
 }
+
+export const SHARED_SNAPSHOT_FORMAT = "grex-sha256-v1";
+
+/**
+ * Build a shared Milestone 1 SHA-256 undo snapshot bundle matching `grab current app`'s SnapshotManifest contract.
+ * @param {object} source
+ * @param {string} [summary]
+ */
+export function buildSharedSha256Snapshot(source, summary = "Grex Builder Snapshot") {
+  const snapshot = buildRevisionSnapshot(source);
+  const contentHash = sha256HexSync(canonicalizeJson(snapshot));
+  const createdAtMs = Date.now();
+  const snapshotId = `snap_${createdAtMs}_${contentHash.slice(0, 8)}`;
+  const core = {
+    format: SHARED_SNAPSHOT_FORMAT,
+    snapshot_id: snapshotId,
+    summary: String(summary || "Grex Builder Snapshot"),
+    created_at_ms: createdAtMs,
+    content_hash: contentHash,
+    snapshot,
+  };
+  const bundleSha256 = sha256HexSync(canonicalizeJson(core));
+  return {
+    ...core,
+    bundle_sha256: bundleSha256,
+  };
+}
+
+/**
+ * Verify integrity of a shared `grex-sha256-v1` snapshot bundle before restore.
+ * @param {object} bundle
+ * @returns {{ ok: boolean, error?: string }}
+ */
+export function verifySharedSha256Snapshot(bundle) {
+  if (!bundle || typeof bundle !== "object" || bundle.format !== SHARED_SNAPSHOT_FORMAT) {
+    return { ok: false, error: "Unsupported or missing grex-sha256-v1 snapshot format." };
+  }
+  const core = {
+    format: bundle.format,
+    snapshot_id: bundle.snapshot_id,
+    summary: bundle.summary,
+    created_at_ms: bundle.created_at_ms,
+    content_hash: bundle.content_hash,
+    snapshot: bundle.snapshot,
+  };
+  const expectedBundle = sha256HexSync(canonicalizeJson(core));
+  if (bundle.bundle_sha256 !== expectedBundle) {
+    return { ok: false, error: "Snapshot bundle_sha256 mismatch." };
+  }
+  const expectedContent = sha256HexSync(canonicalizeJson(buildRevisionSnapshot(bundle.snapshot)));
+  if (bundle.content_hash !== expectedContent) {
+    return { ok: false, error: "Snapshot content_hash mismatch." };
+  }
+  return { ok: true };
+}

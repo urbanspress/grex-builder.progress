@@ -236,6 +236,31 @@ body.grex-studio-body {
   max-width: 100%;
 }
 
+.grex-preview-iframe.grex-vp-desktop {
+  width: 1440px;
+}
+
+.grex-preview-iframe.grex-vp-tablet {
+  width: 768px;
+}
+
+.grex-preview-iframe.grex-vp-mobile {
+  width: 375px;
+}
+
+.grex-class-state-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.35rem 0;
+}
+
+.grex-state-tab-btn.is-active {
+  background: #047857;
+  color: #ffffff;
+  border-color: #047857;
+}
+
 .grex-class-pills {
   list-style: none;
   display: flex;

@@ -12,6 +12,7 @@ import {
   createClassManager,
   compileElementStyles,
   computeContrastRatio,
+  evaluateWcagContrast,
   GrexSecurityError,
 } from "./grex.js";
 import {
@@ -271,6 +272,7 @@ export function createBuilderStore(initialDoc, options = {}) {
   const templateRegistry = signal(initialTemplateRegistry);
   const previewContext = signal(initialPreviewContext);
   const activeClassName = signal(null);
+  const activeClassState = signal("base");
   const activeBreakpoint = signal("base");
   const selectedNodeId = signal(getNodeId(initialSlots[startSlot]) || null);
   const history = signal(commandStack.createEmptyState());
@@ -380,6 +382,34 @@ export function createBuilderStore(initialDoc, options = {}) {
     )
   );
 
+  const wcagContrastReport = computed(() => {
+    const themeCfg = themeConfig.get();
+    const baseTokens = themeCfg?.tokens || {};
+    const evals = [];
+    for (const mode of ["light", "dark"]) {
+      const resolved = { ...baseTokens, ...(themeCfg?.modes?.[mode] || {}) };
+      const pairs = [
+        ["--grex-color-text", "--grex-color-bg", "Body Text on Background"],
+        ["--grex-color-text", "--grex-color-surface", "Body Text on Surface"],
+        ["--grex-color-text-muted", "--grex-color-bg", "Muted Text on Background"],
+        ["--grex-color-text-muted", "--grex-color-surface", "Muted Text on Surface"],
+      ];
+      for (const [fgTok, bgTok, label] of pairs) {
+        const ev = evaluateWcagContrast(resolved[fgTok], resolved[bgTok]);
+        if (ev) {
+          evals.push({ ...ev, mode, fgToken: fgTok, bgToken: bgTok, label });
+        }
+      }
+      const primaryBg = resolved["--grex-color-primary"];
+      const primaryFg = mode === "dark" ? "#0f172a" : "#ffffff";
+      const pev = evaluateWcagContrast(primaryFg, primaryBg);
+      if (pev) {
+        evals.push({ ...pev, mode, fgToken: primaryFg, bgToken: "--grex-color-primary", label: "Primary Button Text" });
+      }
+    }
+    return evals;
+  });
+
   const compiledCss = computed(() => {
     const tree = documentTree.get();
     const themeCfg = themeConfig.get();
@@ -456,6 +486,7 @@ export function createBuilderStore(initialDoc, options = {}) {
       throw new GrexSecurityError(`Invalid breakpoint "${clean}".`);
     }
     activeBreakpoint.set(clean);
+    activeClassState.set("base");
   }
 
   function setThemeMode(mode) {
@@ -713,8 +744,12 @@ export function createBuilderStore(initialDoc, options = {}) {
   }
 
   function setBreakpointStyle(patch, opts = {}, meta = {}) {
-    const breakpoint = opts.breakpoint || activeBreakpoint.peek();
     const targetCls = opts.target === "class" ? opts.className : opts.target === "node" ? null : activeClassName.peek();
+    const clsState = activeClassState.peek();
+    const breakpoint =
+      opts.state ||
+      opts.breakpoint ||
+      (targetCls && clsState !== "base" ? clsState : activeBreakpoint.peek());
     if (targetCls) {
       return dispatch(
         { type: "setBreakpointStyle", target: "class", className: targetCls, breakpoint, patch },
@@ -724,9 +759,18 @@ export function createBuilderStore(initialDoc, options = {}) {
     const slot = opts.slot || activeSlot.peek();
     const nodeId = opts.nodeId || selectedNodeId.peek();
     return dispatch(
-      { type: "setBreakpointStyle", target: "node", slot, nodeId, breakpoint, patch },
+      { type: "setBreakpointStyle", target: "node", slot, nodeId, breakpoint: opts.breakpoint || activeBreakpoint.peek(), patch },
       meta
     );
+  }
+
+  function setClassState(stateKey) {
+    const clean = String(stateKey || "base").trim();
+    if (!["base", "hover", "focus", "focus_visible", "focus-visible", "active", "tablet", "mobile"].includes(clean)) {
+      throw new GrexSecurityError(`Invalid class state "${clean}".`);
+    }
+    activeClassState.set(clean);
+    return clean;
   }
 
   function setTemplateConditions(templateId, conditions, priority, meta = {}) {
@@ -1083,6 +1127,7 @@ export function createBuilderStore(initialDoc, options = {}) {
     templateRegistry,
     previewContext,
     activeClassName,
+    activeClassState,
     activeBreakpoint,
     selectedNodeId,
     history,
@@ -1105,6 +1150,7 @@ export function createBuilderStore(initialDoc, options = {}) {
     templateConflicts,
     resolvedActiveTemplate,
     contrastWarnings,
+    wcagContrastReport,
     compiledCss,
     designSystemMarkdown,
     // Actions
@@ -1113,6 +1159,7 @@ export function createBuilderStore(initialDoc, options = {}) {
     setBreakpoint,
     setThemeMode,
     setActiveClass,
+    setClassState,
     setPreviewContext,
     dispatch,
     undo,

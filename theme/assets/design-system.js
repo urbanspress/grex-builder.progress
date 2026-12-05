@@ -7,6 +7,7 @@
 import {
   auditAccessibility,
   computeContrastRatio,
+  evaluateWcagContrast,
   GrexSecurityError,
 } from "./grex.js";
 import {
@@ -141,7 +142,7 @@ export function generateDesignSystemMarkdown(source, options = {}) {
     for (const clsName of classNames) {
       const clsObj = classes[clsName] || {};
       lines.push(`- **\`.grex-c-${clsName}\`**`);
-      for (const bp of ["base", "tablet", "mobile"]) {
+      for (const bp of ["base", "hover", "focus", "focus_visible", "focus-visible", "active", "tablet", "mobile"]) {
         const bpStyles = clsObj[bp];
         if (bpStyles && typeof bpStyles === "object" && Object.keys(bpStyles).length > 0) {
           const pairs = Object.keys(bpStyles)
@@ -348,5 +349,56 @@ export function validateAiLayoutPayload(payload, context = {}) {
     slot,
     normalizedTree,
     issues: diag.warnings,
+  };
+}
+
+/**
+ * Build the shared JSON design-system contract aligned with `grab current app` (`GET /api/app/css`).
+ * @param {object} source
+ */
+export function buildDesignSystemJsonContract(source) {
+  const { theme, classes } = normalizeStateForDesignSystem(source);
+  const baseTokens = theme.tokens || {};
+  const lightTokens = theme.modes?.light || {};
+  const darkTokens = theme.modes?.dark || {};
+  const contrast = [];
+  let allAAPass = true;
+
+  for (const mode of ["light", "dark"]) {
+    const resolved = { ...baseTokens, ...(mode === "light" ? lightTokens : darkTokens) };
+    for (const [fgTok, bgTok, label] of [
+      ["--grex-color-text", "--grex-color-bg", "Body Text on Background"],
+      ["--grex-color-text", "--grex-color-surface", "Body Text on Surface"],
+      ["--grex-color-text-muted", "--grex-color-bg", "Muted Text on Background"],
+      ["--grex-color-text-muted", "--grex-color-surface", "Muted Text on Surface"],
+    ]) {
+      const ev = evaluateWcagContrast(resolved[fgTok], resolved[bgTok]);
+      if (ev) {
+        if (!ev.aaPass) allAAPass = false;
+        contrast.push({
+          label,
+          mode,
+          fg_token: fgTok,
+          bg_token: bgTok,
+          fg_color: ev.fgColor,
+          bg_color: ev.bgColor,
+          ratio: ev.ratio,
+          aa_pass: ev.aaPass,
+          aaa_pass: ev.aaaPass,
+          level: ev.level,
+        });
+      }
+    }
+  }
+
+  return {
+    schema_version: "grex-design-system-v1",
+    snapshot_format: "grex-sha256-v1",
+    base_tokens: baseTokens,
+    light_tokens: lightTokens,
+    dark_tokens: darkTokens,
+    classes,
+    contrast,
+    all_aa_pass: allAAPass,
   };
 }

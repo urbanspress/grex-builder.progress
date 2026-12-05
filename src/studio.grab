@@ -642,6 +642,46 @@ make compile_css_from_snapshot using snap
           end
           set cls_lines to cls_lines joined with ".grex-c-" joined with cname joined with " {" joined with decls joined with " }\n"
         end
+        if has_map_key using cobj, "hover"
+          set hmap to cobj at "hover"
+          set decls to ""
+          for each pk in (collections.keys using hmap)
+            set decls to decls joined with " " joined with pk joined with ": " joined with (text.from using (hmap at pk)) joined with ";"
+          end
+          set cls_lines to cls_lines joined with ".grex-c-" joined with cname joined with ":hover {" joined with decls joined with " }\n"
+        end
+        if has_map_key using cobj, "focus"
+          set fmap to cobj at "focus"
+          set decls to ""
+          for each pk in (collections.keys using fmap)
+            set decls to decls joined with " " joined with pk joined with ": " joined with (text.from using (fmap at pk)) joined with ";"
+          end
+          set cls_lines to cls_lines joined with ".grex-c-" joined with cname joined with ":focus {" joined with decls joined with " }\n"
+        end
+        if has_map_key using cobj, "focus-visible"
+          set fvmap to cobj at "focus-visible"
+          set decls to ""
+          for each pk in (collections.keys using fvmap)
+            set decls to decls joined with " " joined with pk joined with ": " joined with (text.from using (fvmap at pk)) joined with ";"
+          end
+          set cls_lines to cls_lines joined with ".grex-c-" joined with cname joined with ":focus-visible {" joined with decls joined with " }\n"
+        end
+        if has_map_key using cobj, "focus_visible"
+          set fvmap2 to cobj at "focus_visible"
+          set decls to ""
+          for each pk in (collections.keys using fvmap2)
+            set decls to decls joined with " " joined with pk joined with ": " joined with (text.from using (fvmap2 at pk)) joined with ";"
+          end
+          set cls_lines to cls_lines joined with ".grex-c-" joined with cname joined with ":focus-visible {" joined with decls joined with " }\n"
+        end
+        if has_map_key using cobj, "active"
+          set amap to cobj at "active"
+          set decls to ""
+          for each pk in (collections.keys using amap)
+            set decls to decls joined with " " joined with pk joined with ": " joined with (text.from using (amap at pk)) joined with ";"
+          end
+          set cls_lines to cls_lines joined with ".grex-c-" joined with cname joined with ":active {" joined with decls joined with " }\n"
+        end
         if has_map_key using cobj, "tablet"
           set tmap to cobj at "tablet"
           set decls to ""
@@ -1048,11 +1088,105 @@ route "GET" "/preview/{slot}" using req
   give back server.html using "../views/preview.grab.html", record {slot_name: slot_name, doc_json: loaded.doc_json, tokens_css_url: tokens_url, builder_css_url: builder_url, theme_css_url: theme_url, preview_host_js_url: host_js_url}
 end
 
+make evaluate_wcag_contrast using fg_hex, bg_hex
+  set ratio to compute_contrast_ratio using fg_hex, bg_hex
+  if ratio is nothing
+    give back nothing
+  end
+  set aa_pass to ratio is at least 4.5
+  set aaa_pass to ratio is at least 7.0
+  set lvl to "FAIL"
+  if aaa_pass
+    set lvl to "AAA"
+  otherwise
+    if aa_pass
+      set lvl to "AA"
+    otherwise
+      if ratio is at least 3.0
+        set lvl to "AA-Large"
+      end
+    end
+  end
+  give back record {fg_color: fg_hex, bg_color: bg_hex, ratio: ratio, aa_pass: aa_pass, aaa_pass: aaa_pass, level: lvl}
+end
+
+make build_wcag_summary using doc
+  set base_tokens to record {}
+  set light_tokens to record {}
+  set dark_tokens to record {}
+  if has_map_key using doc, "theme"
+    set th to doc at "theme"
+    if has_map_key using th, "tokens"
+      set base_tokens to th at "tokens"
+    end
+    if has_map_key using th, "modes"
+      set md to th at "modes"
+      if has_map_key using md, "light"
+        set light_tokens to md at "light"
+      end
+      if has_map_key using md, "dark"
+        set dark_tokens to md at "dark"
+      end
+    end
+  end
+  set evals to []
+  set all_aa to yes
+  for each mode_name in ["light", "dark"]
+    set m_map to light_tokens
+    if mode_name is "dark"
+      set m_map to dark_tokens
+    end
+    set fg_txt to "#0f172a"
+    set bg_txt to "#f8fafc"
+    if mode_name is "dark"
+      set fg_txt to "#f8fafc"
+      set bg_txt to "#0f172a"
+    end
+    if has_map_key using base_tokens, "--grex-color-text"
+      set fg_txt to text.from using (base_tokens at "--grex-color-text")
+    end
+    if has_map_key using m_map, "--grex-color-text"
+      set fg_txt to text.from using (m_map at "--grex-color-text")
+    end
+    if has_map_key using base_tokens, "--grex-color-bg"
+      set bg_txt to text.from using (base_tokens at "--grex-color-bg")
+    end
+    if has_map_key using m_map, "--grex-color-bg"
+      set bg_txt to text.from using (m_map at "--grex-color-bg")
+    end
+    set ev to evaluate_wcag_contrast using fg_txt, bg_txt
+    if ev is not nothing
+      if not ev.aa_pass
+        set all_aa to no
+      end
+      set evals to collections.append using evals, (record {mode: mode_name, label: "Body Text on Background", fg_token: "--grex-color-text", bg_token: "--grex-color-bg", fg_color: ev.fg_color, bg_color: ev.bg_color, ratio: ev.ratio, aa_pass: ev.aa_pass, aaa_pass: ev.aaa_pass, level: ev.level})
+    end
+  end
+  give back record {all_aa_pass: all_aa, contrast: evals}
+end
+
 route "GET" "/api/studio/state"
   set csrf to get_or_create_csrf using stmts
   set draft to load_stored_doc using stmts, "draft"
   set live to load_stored_doc using stmts, "published"
-  give back server.json using 200, record {csrf_token: csrf, draft: (json.parse using draft.doc_json), published: (json.parse using live.doc_json), live_epoch: live.epoch, live_cache_hit: live.cache_hit}
+  set draft_doc to json.parse using draft.doc_json
+  set wcag to build_wcag_summary using draft_doc
+  give back server.json using 200, record {csrf_token: csrf, snapshot_format: "grex-sha256-v1", wcag_summary: wcag, draft: draft_doc, published: (json.parse using live.doc_json), live_epoch: live.epoch, live_cache_hit: live.cache_hit}
+end
+
+route "GET" "/api/design-system.json"
+  set live to load_stored_doc using stmts, "published"
+  set doc to json.parse using live.doc_json
+  set wcag to build_wcag_summary using doc
+  set theme to record {}
+  if has_map_key using doc, "theme"
+    set theme to doc at "theme"
+  end
+  set classes to record {}
+  if has_map_key using doc, "classes"
+    set classes to doc at "classes"
+  end
+  give back server.json using 200, record {ok: yes, schema_version: "grex-design-system-v1", snapshot_format: "grex-sha256-v1", theme: theme, classes: classes, contrast: wcag.contrast, all_aa_pass: wcag.all_aa_pass}
 end
 
 route "POST" "/api/studio/draft" using req

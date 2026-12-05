@@ -31,6 +31,7 @@ import {
 } from "./templates.js";
 import { findNodeLocation } from "./commands.js";
 import { createStudioPreviewClient } from "./preview-bridge.js";
+import { createGrexIcon } from "./icons.js";
 
 const THEME_TOKEN_GROUPS = [
   {
@@ -866,6 +867,8 @@ export function mountBuilderStudio(options) {
         btn.className = k === bp ? "grex-bp-btn is-active" : "grex-bp-btn";
         btn.setAttribute("aria-pressed", k === bp ? "true" : "false");
       }
+      const vpClass = bp === "tablet" ? "grex-vp-tablet" : bp === "mobile" ? "grex-vp-mobile" : "grex-vp-desktop";
+      previewFrame.className = `grex-preview-iframe ${vpClass}`;
       previewFrame.style.width = bpInfo.width;
       previewSection.setAttribute("data-breakpoint", bp);
       setSafeText(viewportBadge, `${bpInfo.label} (${bpInfo.badge})`);
@@ -893,11 +896,17 @@ export function mountBuilderStudio(options) {
       const tplConflicts = store.templateConflicts ? store.templateConflicts.get() : [];
       const totalWarns = diag.warnings.length + contrastWarns.length;
       const totalErrs = diag.errors.length + tplConflicts.length;
-      setSafeText(
-        a11yBadge.element,
-        totalErrs === 0
-          ? `WCAG AA: Pass (${totalWarns} warnings)`
-          : `WCAG AA: ${totalErrs} error(s)`
+      const wcagRows = store.wcagContrastReport ? store.wcagContrastReport.get() : [];
+      const aaaCount = wcagRows.filter((r) => r.aaaPass).length;
+      const a11yIcon = createGrexIcon(totalErrs === 0 ? "check" : "warn", { doc });
+      clearChildren(a11yBadge.element);
+      a11yBadge.element.appendChild(a11yIcon);
+      a11yBadge.element.appendChild(
+        doc.createTextNode(
+          totalErrs === 0
+            ? ` WCAG AA: Pass (AAA ${aaaCount}/${wcagRows.length}, ${totalWarns} warnings)`
+            : ` WCAG AA: ${totalErrs} error(s)`
+        )
       );
       a11yBadge.element.className =
         totalErrs === 0 ? "grex-studio-a11y-badge is-pass" : "grex-studio-a11y-badge is-fail";
@@ -1748,6 +1757,29 @@ export function mountBuilderStudio(options) {
           activeBanner.appendChild(clearClsBtn);
           activeBanner.appendChild(delClsBtn);
           classBar.appendChild(activeBanner);
+
+          if (typeof store.setClassState === "function" && store.activeClassState) {
+            const stateTabs = doc.createElement("nav");
+            stateTabs.className = "grex-class-state-tabs";
+            stateTabs.setAttribute("aria-label", "Class Pseudo-State Tabs");
+            const curState = store.activeClassState.get();
+            for (const [sKey, sLabel] of [
+              ["base", "Default"],
+              ["hover", ":hover"],
+              ["focus", ":focus"],
+              ["focus-visible", ":focus-visible"],
+              ["active", ":active"],
+            ]) {
+              const sBtn = doc.createElement("button");
+              sBtn.type = "button";
+              sBtn.className = curState === sKey ? "grex-state-tab-btn is-active" : "grex-state-tab-btn";
+              sBtn.setAttribute("data-class-state", sKey);
+              setSafeText(sBtn, sLabel);
+              sBtn.addEventListener("click", () => store.setClassState(sKey));
+              stateTabs.appendChild(sBtn);
+            }
+            classBar.appendChild(stateTabs);
+          }
         }
         inspectorAside.appendChild(classBar);
 

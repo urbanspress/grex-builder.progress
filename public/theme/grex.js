@@ -3530,13 +3530,29 @@ export function createTheme(config = {}) {
   };
 }
 
+const PSEUDO_STATE_SELECTORS = Object.freeze({
+  hover: ":hover",
+  focus: ":focus",
+  focus_visible: ":focus-visible",
+  "focus-visible": ":focus-visible",
+  active: ":active",
+});
+
 function normalizeClassStylesInput(styles) {
   if (!styles || typeof styles !== "object") {
     throw new TypeError("registerClass(name, styles) requires a styles object.");
   }
-  const hasBreakpoints = "base" in styles || "tablet" in styles || "mobile" in styles;
+  const hasBuckets =
+    "base" in styles ||
+    "tablet" in styles ||
+    "mobile" in styles ||
+    "hover" in styles ||
+    "focus" in styles ||
+    "focus_visible" in styles ||
+    "focus-visible" in styles ||
+    "active" in styles;
   const normalized = {};
-  const source = hasBreakpoints ? styles : { base: styles };
+  const source = hasBuckets ? styles : { base: styles };
 
   for (const [bp, propMap] of Object.entries(source)) {
     if (!propMap || typeof propMap !== "object") {
@@ -3603,14 +3619,18 @@ export function createClassManager(options = {}) {
     for (const [name, deviceMap] of classes.entries()) {
       const selector = `.${prefix}${name}`;
       for (const [bp, propMap] of Object.entries(deviceMap)) {
-        if (!(bp in breakpoints)) {
-          throw new GrexSecurityError(`Unknown breakpoint "${bp}" in class "${name}".`);
-        }
         const entries = Object.entries(propMap);
         if (entries.length === 0) {
           continue;
         }
         const decls = entries.map(([k, v]) => `  ${k}: ${v};`);
+        if (bp in PSEUDO_STATE_SELECTORS) {
+          chunks.push(`${selector}${PSEUDO_STATE_SELECTORS[bp]} {\n${decls.join("\n")}\n}`);
+          continue;
+        }
+        if (!(bp in breakpoints)) {
+          throw new GrexSecurityError(`Unknown breakpoint "${bp}" in class "${name}".`);
+        }
         const query = breakpoints[bp];
         if (!query) {
           chunks.push(`${selector} {\n${decls.join("\n")}\n}`);
@@ -3709,6 +3729,37 @@ export function computeContrastRatio(fgColor, bgColor) {
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
   return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
+}
+
+/**
+ * Evaluate WCAG 2.1 AA and AAA compliance for a foreground/background color pair.
+ * Shared contract with `grab current app`'s EvaluateWCAG().
+ * @param {string} fgColor
+ * @param {string} bgColor
+ * @param {{ largeText?: boolean }} [options]
+ */
+export function evaluateWcagContrast(fgColor, bgColor, options = {}) {
+  const ratio = computeContrastRatio(fgColor, bgColor);
+  if (ratio === null) {
+    return null;
+  }
+  const largeText = Boolean(options.largeText);
+  const aaMin = largeText ? 3.0 : 4.5;
+  const aaaMin = largeText ? 4.5 : 7.0;
+  const aaPass = ratio >= aaMin;
+  const aaaPass = ratio >= aaaMin;
+  const level = aaaPass ? "AAA" : aaPass ? "AA" : ratio >= 3.0 ? "AA-Large" : "FAIL";
+  return {
+    fgColor: String(fgColor).trim(),
+    bgColor: String(bgColor).trim(),
+    ratio,
+    aaPass,
+    aaLargePass: ratio >= 3.0,
+    aaaPass,
+    aaaLargePass: ratio >= 4.5,
+    level,
+    statusText: `${ratio.toFixed(2)}:1 (${level})`,
+  };
 }
 
 function isLargeTextStyle(baseStyle = {}) {

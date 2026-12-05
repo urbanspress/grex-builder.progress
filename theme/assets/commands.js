@@ -47,6 +47,7 @@ export const COMMAND_TYPES = Object.freeze([
 ]);
 
 export const VALID_BREAKPOINTS = Object.freeze(["base", "tablet", "mobile"]);
+export const VALID_CLASS_STATES = Object.freeze(["base", "hover", "focus", "focus_visible", "focus-visible", "active", "tablet", "mobile"]);
 const CLASS_PREFIX = "grex-c-";
 
 function assertValidClassSlug(name) {
@@ -94,10 +95,10 @@ function normalizeBreakpointStyleMap(styles) {
   if (!styles || typeof styles !== "object") {
     return {};
   }
-  const hasBp = "base" in styles || "tablet" in styles || "mobile" in styles;
-  const source = hasBp ? styles : { base: styles };
+  const hasBuckets = VALID_CLASS_STATES.some((k) => k in styles);
+  const source = hasBuckets ? styles : { base: styles };
   const out = {};
-  for (const bp of VALID_BREAKPOINTS) {
+  for (const bp of VALID_CLASS_STATES) {
     const bpMap = source[bp];
     if (!bpMap || typeof bpMap !== "object") {
       continue;
@@ -171,7 +172,7 @@ function applyStylesPatch(currentStyles, stylesPatch) {
   const isBreakpointPatch =
     stylesPatch &&
     typeof stylesPatch === "object" &&
-    ("base" in stylesPatch || "tablet" in stylesPatch || "mobile" in stylesPatch);
+    VALID_CLASS_STATES.some((k) => k in stylesPatch);
 
   if (isBreakpointPatch) {
     for (const [bp, bpPatch] of Object.entries(stylesPatch)) {
@@ -216,7 +217,7 @@ function capturePreviousStyles(currentStyles, stylesPatch) {
   const isBreakpointPatch =
     stylesPatch &&
     typeof stylesPatch === "object" &&
-    ("base" in stylesPatch || "tablet" in stylesPatch || "mobile" in stylesPatch);
+    VALID_CLASS_STATES.some((k) => k in stylesPatch);
 
   if (isBreakpointPatch) {
     const prev = {};
@@ -659,7 +660,8 @@ export function executeBuilderCommand(state, rawCommand, meta = {}) {
   } else if (type === "setBreakpointStyle") {
     const target = String(rawCommand.target || "node");
     const breakpoint = String(rawCommand.breakpoint || "base");
-    if (!VALID_BREAKPOINTS.includes(breakpoint)) {
+    const allowedKeys = target === "class" ? VALID_CLASS_STATES : VALID_BREAKPOINTS;
+    if (!allowedKeys.includes(breakpoint)) {
       throw new GrexSecurityError(`Invalid breakpoint "${breakpoint}".`);
     }
     const patch = rawCommand.patch;

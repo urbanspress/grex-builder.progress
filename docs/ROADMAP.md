@@ -65,3 +65,25 @@ Scope:
 Scope:
 - **Rich Semantic Section Templates (`divCount === 0`):** Adds accessible semantic patterns including `<details>` pricing/FAQ toggles, sticky glassmorphic `<nav>` headers, `<dialog>` modal drawers, and responsive bento grids built purely on `grex.elements.json` without wrapper `<div>` elements.
 - **CSS-Only Motion Presets:** Adds GPU-friendly CSS-only scroll/hover transitions (`prefers-reduced-motion` compliant) so **Groxy AI** (`v1.6.0`+) can compose richer visual pages without runtime JavaScript animation bloat.
+
+---
+
+## `v1.3.0` — Next-Gen Milestone 1: Visual `.grab.html` Canvas, `:hover`/`:focus` Class Manager & WCAG AA/AAA Contrast Meter
+
+**Status:** Approved — Authorized for Milestone 1 Implementation (`2026-12-05`; [`NEXTGEN-ECOSYSTEM-SPEC-001.md`](../../grab.progress/specifications/NEXTGEN-ECOSYSTEM-SPEC-001.md), `ADR-029a`; Backwards-Compatible `MINOR`)
+
+Scope:
+- **Visual `.grab.html` Canvas Parity (`grab current app` Bridge):** Click-to-select semantic landmarks (`<header>`, `<nav>`, `<main>`, `<section>`, `<article>`, `<form>`, `<footer>`), `textContent`-only inline editing preserving `{identifier}` GRAB template bindings, pointer + keyboard drag-to-reorder blocks (`divCount === 0`, `innerHTMLWriteCount === 0`), and class-driven responsive viewport switcher (`1440px` / `768px` / `375px`, zero inline `style=""`).
+- **Live `tokens.css` & `:hover`/`:focus` CSS Class Manager:** Extends `createClassManager()` with interactive `Default`, `:hover`, `:focus`, `:focus-visible`, and `:active` state tabs compiled deterministically to external `/static/grex/builder.css` alongside Light/Dark `tokens.css`.
+- **Real-Time WCAG AA & AAA Contrast Meter & Single-Source SVG Icons:** Displays live contrast ratios and WCAG AA (`>= 4.5:1`) / AAA (`>= 7.0:1`) pass/fail badges across Light & Dark modes, and standardizes all studio/runtime icons on a single-source `createElementNS` SVG factory (`icons.js`).
+
+---
+
+## `v1.4.0` — Next-Gen Milestone 2: PostgreSQL 18 Dynamic Query Loops, Conditional Visibility & Global Synced Components
+
+**Status:** Draft — Specification in Review ([`NEXTGEN-ECOSYSTEM-SPEC-001.md`](../../grab.progress/specifications/NEXTGEN-ECOSYSTEM-SPEC-001.md), `ADR-029b`; Backwards-Compatible `MINOR`)
+
+Scope:
+- **Visual Query Loop Builder (PostgreSQL 18 `pgx`):** Point-and-click declarative `query_descriptor` builder bound to GrabLab's parameterized PostgreSQL 18 query compiler (`WHERE EXISTS` parity, `TEXT` columns, `int64` / `ADR-025c` exact numerics, bounded `limit <= 100`, zero raw client SQL).
+- **Dynamic Data Tags & Server-Side Conditional Visibility:** Point-and-click typed tags and exact `int64` formatters (`currency_usd`, `date_iso`) plus `visibility_rules` evaluated strictly server-side (zero hidden DOM leakage) with a Studio **Simulate Visibility Context** toolbar.
+- **Global Synced `.grab` Components:** Master/instance component workflow backed by `global_components` & `global_component_usages`, typed prop overrides, live usage counts, non-destructive **Detach to Local Copy**, atomic `use cache` invalidation, and `createCommandStack` Undo/Redo parity.
