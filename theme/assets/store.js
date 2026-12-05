@@ -46,6 +46,13 @@ import {
   buildRevisionSnapshot,
   computeRevisionDiff,
 } from "./revisions.js";
+import {
+  evaluateVisibilityRulesLocal,
+  normalizeComponentSlug,
+  normalizeQueryDescriptor,
+  normalizeVisibilityRules,
+  resolveComponentPropsContext,
+} from "./nextgen.js";
 
 export const BUILDER_BREAKPOINTS = Object.freeze({
   base: null,                    // Desktop >= 1025px (unwrapped base rules)
@@ -285,6 +292,21 @@ export function createBuilderStore(initialDoc, options = {}) {
   const revisions = signal(Array.isArray(options.revisions) ? cloneJson(options.revisions) : []);
   const activeRevisionPreview = signal(null);
   const lastAiActorNotice = signal(null);
+  const globalComponents = signal(Array.isArray(options.globalComponents) ? cloneJson(options.globalComponents) : []);
+  const savedQueryLoops = signal(Array.isArray(options.savedQueryLoops) ? cloneJson(options.savedQueryLoops) : []);
+  const visibilitySimulation = signal(
+    cloneJson(
+      options.visibilitySimulation || {
+        is_authenticated: true,
+        user_role: "admin",
+        query_count: "0",
+        route_slug: "",
+        route_type: "",
+      }
+    )
+  );
+  const serverVisibilityMap = signal({});
+  const queryPreviewResult = signal(null);
 
   const serializeFullState = (slots, themeCfg, clsReg, tplReg) =>
     JSON.stringify({ slots, themeConfig: themeCfg, classRegistry: clsReg, templateRegistry: tplReg });
@@ -805,6 +827,303 @@ export function createBuilderStore(initialDoc, options = {}) {
     return dispatch({ type: "bindNavigationMenu", slot, nodeId, location, items }, meta);
   }
 
+  function configureVisibilityRules(nodeId, visibilityRules, meta = {}) {
+    const slot = activeSlot.peek();
+    const normalized = normalizeVisibilityRules(visibilityRules);
+    return dispatch({ type: "configureVisibilityRules", slot, nodeId, visibilityRules: normalized }, meta);
+  }
+
+  function convertNodeToComponent(nodeId, componentInfo = {}, meta = {}) {
+    const slot = activeSlot.peek();
+    return dispatch(
+      {
+        type: "convertNodeToComponent",
+        slot,
+        nodeId,
+        componentId: componentInfo.componentId || componentInfo.id || "",
+        slug: componentInfo.slug || componentInfo.name || "component",
+        name: componentInfo.name || componentInfo.slug || "component",
+        overrides: componentInfo.overrides || {},
+      },
+      meta
+    );
+  }
+
+  function detachComponentInstance(nodeId, detachedTree, meta = {}) {
+    const slot = activeSlot.peek();
+    return dispatch({ type: "detachComponentInstance", slot, nodeId, detachedTree }, meta);
+  }
+
+  function updateComponentOverrides(nodeId, overrides, propSchema = {}, meta = {}) {
+    const slot = activeSlot.peek();
+    return dispatch({ type: "updateComponentOverrides", slot, nodeId, overrides, propSchema }, meta);
+  }
+
+  function setVisibilitySimulation(patch = {}) {
+    const cur = visibilitySimulation.peek() || {};
+    const next = { ...cur, ...patch };
+    visibilitySimulation.set(next);
+    return next;
+  }
+
+  function setServerVisibilityResult(nodeId, visible) {
+    const cur = serverVisibilityMap.peek() || {};
+    serverVisibilityMap.set({ ...cur, [nodeId]: Boolean(visible) });
+  }
+
+  function clearServerVisibilityResults() {
+    serverVisibilityMap.set({});
+  }
+
+  async function previewQuery(descriptor, transport) {
+    const norm = normalizeQueryDescriptor(descriptor);
+    if (transport && typeof transport.previewQueryDescriptor === "function") {
+      const res = await transport.previewQueryDescriptor(norm);
+      if (res && res.ok !== false) {
+        const data = res.data || res;
+        queryPreviewResult.set(data);
+        return { ok: true, data };
+      }
+      return { ok: false, error: res?.error || "Query preview failed", data: res?.data };
+    }
+    return { ok: false, error: "transport.previewQueryDescriptor is not available" };
+  }
+
+  async function loadQueryLoops(transport) {
+    if (!transport || typeof transport.listQueryLoops !== "function") {
+      return { ok: false, query_loops: [] };
+    }
+    const res = await transport.listQueryLoops();
+    if (res && res.ok !== false) {
+      const list = res.data?.query_loops || res.query_loops || [];
+      savedQueryLoops.set(cloneJson(list));
+      return { ok: true, query_loops: list };
+    }
+    return { ok: false, error: res?.error || "Failed to load query loops", query_loops: [] };
+  }
+
+  async function saveNamedQueryLoop(payload, transport) {
+    const norm = normalizeQueryDescriptor(payload?.descriptor || payload?.query_descriptor || {});
+    if (!transport || typeof transport.saveQueryLoop !== "function") {
+      return { ok: false, error: "transport.saveQueryLoop is not available" };
+    }
+    const res = await transport.saveQueryLoop({
+      slug: normalizeComponentSlug(payload?.slug || payload?.name || "query-loop"),
+      name: String(payload?.name || payload?.slug || "Saved Query Loop").trim(),
+      descriptor: norm,
+    });
+    if (res && res.ok !== false) {
+      const ql = res.data?.query_loop || res.query_loop;
+      if (ql) {
+        savedQueryLoops.set([ql, ...(savedQueryLoops.peek() || []).filter((x) => x.id !== ql.id)]);
+      }
+      return { ok: true, query_loop: ql };
+    }
+    return { ok: false, error: res?.error || "Failed to save query loop", status: res?.status, data: res?.data };
+  }
+
+  async function evaluateNodeVisibility(node, transport) {
+    const rules = node?.visibility_rules || null;
+    const sim = visibilitySimulation.peek() || {};
+    const nid = getNodeId(node);
+    if (transport && typeof transport.evaluateVisibility === "function") {
+      const res = await transport.evaluateVisibility({
+        visibility_rules: rules,
+        context: sim,
+        tree: node,
+      });
+      if (res && res.ok !== false) {
+        const data = res.data || res;
+        if (nid) {
+          setServerVisibilityResult(nid, Boolean(data.visible));
+        }
+        return { ok: true, visible: Boolean(data.visible), rendered_html: data.rendered_html || "" };
+      }
+      return { ok: false, error: res?.error || "Visibility evaluation failed" };
+    }
+    const localVis = evaluateVisibilityRulesLocal(rules, sim);
+    if (nid) {
+      setServerVisibilityResult(nid, localVis);
+    }
+    return { ok: true, visible: localVis, rendered_html: "" };
+  }
+
+  async function loadComponents(transport) {
+    if (!transport || typeof transport.listComponents !== "function") {
+      return { ok: false, components: [] };
+    }
+    const res = await transport.listComponents();
+    if (res && res.ok !== false) {
+      const list = res.data?.components || res.components || [];
+      globalComponents.set(cloneJson(list));
+      return { ok: true, components: list };
+    }
+    return { ok: false, error: res?.error || "Failed to load components", components: [] };
+  }
+
+  async function saveNodeAsComponent(nodeId, metaPayload = {}, transport) {
+    const root = activeSlotTree.peek();
+    const loc = root ? findNodeLocation(root, nodeId) : null;
+    if (!loc || !loc.parent) {
+      return { ok: false, error: "Select a non-root element to save as a Global Synced Component." };
+    }
+    const slug = normalizeComponentSlug(metaPayload.slug || metaPayload.name || "component");
+    const name = String(metaPayload.name || slug).trim();
+    const category = String(metaPayload.category || "custom").trim().toLowerCase();
+    const treeCopy = cloneJson(loc.node);
+    const propSchema = metaPayload.prop_schema || {};
+    const visRules = loc.node.visibility_rules || null;
+    const slotName = activeSlot.peek();
+    const scopeType = slotName.startsWith("part:") ? "part" : "template";
+    const scopeKey = slotName.startsWith("part:") ? slotName.slice(5) : slotName;
+
+    let comp = null;
+    if (transport && typeof transport.createComponent === "function") {
+      const res = await transport.createComponent({
+        slug,
+        name,
+        category,
+        description: String(metaPayload.description || ""),
+        tree: treeCopy,
+        prop_schema: propSchema,
+        visibility_rules: visRules,
+      });
+      if (!res || res.ok === false) {
+        return { ok: false, status: res?.status, error: res?.error || "Failed to save component", data: res?.data };
+      }
+      comp = res.data?.component || res.component;
+      if (comp && typeof transport.registerComponentUsage === "function") {
+        await transport.registerComponentUsage(comp.id, {
+          scope_type: scopeType,
+          scope_key: scopeKey,
+          node_id: nodeId,
+          overrides: {},
+        });
+        comp = { ...comp, usages_count: (comp.usages_count || 0) + 1 };
+      }
+    } else {
+      comp = {
+        id: `cmp_local_${slug}`,
+        slug,
+        name,
+        category,
+        tree: treeCopy,
+        prop_schema: propSchema,
+        visibility_rules: visRules,
+        version: 1,
+        content_sha256: "",
+        usages_count: 1,
+      };
+    }
+
+    globalComponents.set([comp, ...(globalComponents.peek() || []).filter((c) => c.id !== comp.id)]);
+    convertNodeToComponent(nodeId, { componentId: comp.id, slug: comp.slug, name: comp.name, overrides: {} });
+    return { ok: true, component: comp };
+  }
+
+  async function updateMasterComponent(componentId, payload, transport) {
+    if (!transport || typeof transport.updateComponent !== "function") {
+      const list = (globalComponents.peek() || []).map((c) =>
+        c.id === componentId ? { ...c, ...payload, version: (c.version || 1) + 1 } : c
+      );
+      globalComponents.set(list);
+      return { ok: true, component: list.find((c) => c.id === componentId) };
+    }
+    const res = await transport.updateComponent(componentId, payload);
+    if (!res || res.ok === false) {
+      return { ok: false, status: res?.status, error: res?.error || "Update failed", data: res?.data };
+    }
+    const updated = res.data?.component || res.component;
+    if (updated) {
+      globalComponents.set((globalComponents.peek() || []).map((c) => (c.id === updated.id ? updated : c)));
+    }
+    return { ok: true, component: updated, propagated_usages_count: res.data?.propagated_usages_count ?? 0 };
+  }
+
+  async function deleteMasterComponent(componentId, transport) {
+    if (!transport || typeof transport.deleteComponent !== "function") {
+      return { ok: false, error: "transport.deleteComponent is not available" };
+    }
+    const res = await transport.deleteComponent(componentId);
+    if (!res || res.ok === false) {
+      return {
+        ok: false,
+        status: res?.status || 400,
+        error: res?.data?.error || res?.error || "Delete failed",
+        message: res?.data?.message || res?.error || "Delete failed",
+        usages: res?.data?.usages || [],
+      };
+    }
+    globalComponents.set((globalComponents.peek() || []).filter((c) => c.id !== componentId));
+    return { ok: true, deleted_id: componentId };
+  }
+
+  async function rollbackMasterComponent(componentId, targetPayload, transport) {
+    if (!transport || typeof transport.rollbackComponent !== "function") {
+      return { ok: false, error: "transport.rollbackComponent is not available" };
+    }
+    const res = await transport.rollbackComponent(componentId, targetPayload);
+    if (!res || res.ok === false) {
+      return { ok: false, status: res?.status, error: res?.error || "Rollback failed", data: res?.data };
+    }
+    const restored = res.data?.component || res.component;
+    if (restored) {
+      globalComponents.set((globalComponents.peek() || []).map((c) => (c.id === restored.id ? restored : c)));
+    }
+    return {
+      ok: true,
+      component: restored,
+      rolled_back_to_version: res.data?.rolled_back_to_version,
+      propagated_usages_count: res.data?.propagated_usages_count ?? 0,
+    };
+  }
+
+  async function detachComponent(nodeId, transport) {
+    const root = activeSlotTree.peek();
+    const loc = root ? findNodeLocation(root, nodeId) : null;
+    if (!loc || !loc.parent) {
+      return { ok: false, error: "Synced component node not found." };
+    }
+    const props = loc.node.props || {};
+    const slug = String(props.slug || props.name || "").trim();
+    const comps = globalComponents.peek() || [];
+    const comp = comps.find((c) => (props.component_id && c.id === props.component_id) || c.slug === slug);
+    const slotName = activeSlot.peek();
+    const scopeType = slotName.startsWith("part:") ? "part" : "template";
+    const scopeKey = slotName.startsWith("part:") ? slotName.slice(5) : slotName;
+
+    let detachedTree = comp?.tree ? cloneJson(comp.tree) : {
+      id: nodeId,
+      element: "Section",
+      tag: "section",
+      props: { id: nodeId, label: `Detached ${slug || "component"}` },
+      children: [],
+    };
+    if (comp && transport && typeof transport.detachComponentUsage === "function") {
+      const res = await transport.detachComponentUsage(comp.id, {
+        scope_type: scopeType,
+        scope_key: scopeKey,
+        node_id: nodeId,
+      });
+      if (res && res.ok !== false && res.data?.detached_tree) {
+        detachedTree = res.data.detached_tree;
+      } else if (res && res.status && res.status !== 404) {
+        return { ok: false, status: res.status, error: res.error || "Detach failed" };
+      }
+      if (typeof transport.listComponents === "function") {
+        await loadComponents(transport);
+      }
+    } else if (comp) {
+      const merged = resolveComponentPropsContext(comp.prop_schema || {}, props.overrides || {});
+      if (Object.keys(merged).length > 0 && detachedTree.props) {
+        detachedTree.props = { ...detachedTree.props, ...merged };
+      }
+    }
+
+    detachComponentInstance(nodeId, detachedTree);
+    return { ok: true, detachedTree };
+  }
+
   function replaceSlotTree(slot, nextTree, meta = {}) {
     return dispatch({ type: "replaceTree", slot, nextTree }, meta);
   }
@@ -1140,6 +1459,11 @@ export function createBuilderStore(initialDoc, options = {}) {
     revisions,
     activeRevisionPreview,
     lastAiActorNotice,
+    globalComponents,
+    savedQueryLoops,
+    visibilitySimulation,
+    serverVisibilityMap,
+    queryPreviewResult,
     // Computed diagnostics & derivations
     activeSlotTree,
     selectedNode,
@@ -1184,6 +1508,23 @@ export function createBuilderStore(initialDoc, options = {}) {
     bindDynamicField,
     bindMediaAsset,
     bindNavigationMenu,
+    configureVisibilityRules,
+    convertNodeToComponent,
+    detachComponentInstance,
+    updateComponentOverrides,
+    setVisibilitySimulation,
+    setServerVisibilityResult,
+    clearServerVisibilityResults,
+    previewQuery,
+    loadQueryLoops,
+    saveNamedQueryLoop,
+    evaluateNodeVisibility,
+    loadComponents,
+    saveNodeAsComponent,
+    updateMasterComponent,
+    deleteMasterComponent,
+    rollbackMasterComponent,
+    detachComponent,
     replaceSlotTree,
     applyAiLayout,
     applyRestoredDocument,

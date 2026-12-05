@@ -32,6 +32,13 @@ import {
 import { findNodeLocation } from "./commands.js";
 import { createStudioPreviewClient } from "./preview-bridge.js";
 import { createGrexIcon } from "./icons.js";
+import {
+  renderComponentInspector,
+  renderComponentsStudioPanel,
+  renderDynamicTagPicker,
+  renderQueryLoopInspector,
+  renderVisibilityRuleEditor,
+} from "./studio-nextgen-panels.js";
 
 const THEME_TOKEN_GROUPS = [
   {
@@ -176,14 +183,14 @@ export function createStudioHttpTransport(opts = {}) {
       : "");
   const baseUrl = opts.baseUrl || "";
 
-  async function postJson(path, body) {
+  async function requestJson(method, path, body) {
     const resp = await fetch(`${baseUrl}${path}`, {
-      method: "POST",
+      method,
       headers: {
-        "Content-Type": "application/json",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       },
-      body: JSON.stringify(body),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -192,18 +199,12 @@ export function createStudioHttpTransport(opts = {}) {
     return { ok: true, status: resp.status, data };
   }
 
+  async function postJson(path, body) {
+    return requestJson("POST", path, body);
+  }
+
   async function getJson(path) {
-    const resp = await fetch(`${baseUrl}${path}`, {
-      method: "GET",
-      headers: {
-        ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
-      },
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      return { ok: false, status: resp.status, error: data.error || `HTTP ${resp.status}`, data };
-    }
-    return { ok: true, status: resp.status, data };
+    return requestJson("GET", path);
   }
 
   return {
@@ -227,6 +228,54 @@ export function createStudioHttpTransport(opts = {}) {
       if (params.per_page) qs.set("per_page", String(params.per_page));
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       return getJson(`/api/query${suffix}`);
+    },
+    previewQueryDescriptor(descriptor) {
+      return postJson("/api/query/preview", { query_descriptor: descriptor });
+    },
+    listQueryLoops() {
+      return getJson("/api/query-loops");
+    },
+    saveQueryLoop(payload) {
+      return postJson("/api/query-loops", payload);
+    },
+    executeQueryLoop(id) {
+      return postJson(`/api/query-loops/${encodeURIComponent(id)}/execute`, {});
+    },
+    deleteQueryLoop(id) {
+      return requestJson("DELETE", `/api/query-loops/${encodeURIComponent(id)}`);
+    },
+    evaluateVisibility(payload) {
+      return postJson("/api/visibility/evaluate", payload);
+    },
+    listComponents() {
+      return getJson("/api/components");
+    },
+    createComponent(payload) {
+      return postJson("/api/components", payload);
+    },
+    getComponent(id) {
+      return getJson(`/api/components/${encodeURIComponent(id)}`);
+    },
+    updateComponent(id, payload) {
+      return requestJson("PATCH", `/api/components/${encodeURIComponent(id)}`, payload);
+    },
+    deleteComponent(id) {
+      return requestJson("DELETE", `/api/components/${encodeURIComponent(id)}`);
+    },
+    listComponentRevisions(id) {
+      return getJson(`/api/components/${encodeURIComponent(id)}/revisions`);
+    },
+    rollbackComponent(id, payload) {
+      return postJson(`/api/components/${encodeURIComponent(id)}/rollback`, payload);
+    },
+    listComponentUsages(id) {
+      return getJson(`/api/components/${encodeURIComponent(id)}/usages`);
+    },
+    registerComponentUsage(id, payload) {
+      return postJson(`/api/components/${encodeURIComponent(id)}/usages`, payload);
+    },
+    detachComponentUsage(id, payload) {
+      return postJson(`/api/components/${encodeURIComponent(id)}/detach`, payload);
     },
     getPreviewContext() {
       return getJson("/api/preview/context");
@@ -495,6 +544,41 @@ export function mountBuilderStudio(options) {
   previewCtxBar.appendChild(previewEntrySelect);
   previewCtxBar.appendChild(previewTermSelect);
 
+  const visSimBar = doc.createElement("section");
+  visSimBar.id = "grex-visibility-sim-bar";
+  visSimBar.className = "grex-visibility-sim-bar";
+  visSimBar.setAttribute("aria-label", "Simulate Visibility Context");
+
+  const simRoleSelect = doc.createElement("select");
+  simRoleSelect.id = "grex-sim-role";
+  simRoleSelect.setAttribute("aria-label", "Simulate User Role");
+  for (const [rVal, rLabel] of [
+    ["admin", "Role: admin"],
+    ["editor", "Role: editor"],
+    ["author", "Role: author"],
+    ["viewer", "Role: viewer"],
+    ["guest", "Role: guest"],
+  ]) {
+    const opt = doc.createElement("option");
+    opt.value = rVal;
+    opt.textContent = rLabel;
+    simRoleSelect.appendChild(opt);
+  }
+  simRoleSelect.value = store.visibilitySimulation?.peek()?.user_role || "admin";
+  simRoleSelect.addEventListener("change", (ev) => {
+    const role = ev.target.value;
+    if (typeof store.clearServerVisibilityResults === "function") {
+      store.clearServerVisibilityResults();
+    }
+    if (typeof store.setVisibilitySimulation === "function") {
+      store.setVisibilitySimulation({
+        user_role: role,
+        is_authenticated: role !== "guest",
+      });
+    }
+  });
+  visSimBar.appendChild(simRoleSelect);
+
   const revisionsDrawerOpen = signal(false);
   const selectedRevisionDetail = signal(null);
 
@@ -514,6 +598,7 @@ export function mountBuilderStudio(options) {
   });
 
   actionsGroup.element.appendChild(previewCtxBar);
+  actionsGroup.element.appendChild(visSimBar);
   actionsGroup.element.appendChild(bpNav);
   actionsGroup.element.appendChild(themeModeBtn);
   actionsGroup.element.appendChild(revisionsBtn);
@@ -609,6 +694,15 @@ export function mountBuilderStudio(options) {
   templatesSection.className = "grex-templates-panel";
   templatesSection.setAttribute("aria-label", "Conditional Templates");
 
+  const componentsSection = doc.createElement("section");
+  componentsSection.id = "grex-components-panel";
+  componentsSection.className = "grex-templates-panel";
+  componentsSection.setAttribute("aria-label", "Global Synced Components");
+
+  const selectedCompIdSignal = signal(null);
+  const compRevisionsSignal = signal([]);
+  const compFeedbackSignal = signal(null);
+
   let activeTokenEditMode = "light";
 
   const leftTabsNav = doc.createElement("nav");
@@ -629,36 +723,51 @@ export function mountBuilderStudio(options) {
   tabTemplatesBtn.id = "grex-tab-templates";
   tabTemplatesBtn.className = "grex-tab-btn";
   setSafeText(tabTemplatesBtn, "Templates");
+  const tabComponentsBtn = doc.createElement("button");
+  tabComponentsBtn.type = "button";
+  tabComponentsBtn.id = "grex-tab-components";
+  tabComponentsBtn.className = "grex-tab-btn";
+  setSafeText(tabComponentsBtn, "Components");
 
   const showLeftTab = (which) => {
     const isElements = which === "elements";
     const isTokens = which === "tokens";
     const isTemplates = which === "templates";
+    const isComponents = which === "components";
     paletteContainer.element.hidden = !isElements;
     structureNav.hidden = !isElements;
     themeTokensSection.hidden = !isTokens;
     templatesSection.hidden = !isTemplates;
+    componentsSection.hidden = !isComponents;
     tabElementsBtn.className = isElements ? "grex-tab-btn is-active" : "grex-tab-btn";
     tabTokensBtn.className = isTokens ? "grex-tab-btn is-active" : "grex-tab-btn";
     tabTemplatesBtn.className = isTemplates ? "grex-tab-btn is-active" : "grex-tab-btn";
+    tabComponentsBtn.className = isComponents ? "grex-tab-btn is-active" : "grex-tab-btn";
+    if (isComponents && typeof store.loadComponents === "function" && typeof transport.listComponents === "function") {
+      void store.loadComponents(transport);
+    }
   };
   themeTokensSection.hidden = true;
   templatesSection.hidden = true;
+  componentsSection.hidden = true;
   tabElementsBtn.addEventListener("click", () => showLeftTab("elements"));
   tabTokensBtn.addEventListener("click", () => showLeftTab("tokens"));
   tabTemplatesBtn.addEventListener("click", () => showLeftTab("templates"));
+  tabComponentsBtn.addEventListener("click", () => showLeftTab("components"));
   leftTabsNav.appendChild(tabElementsBtn);
   leftTabsNav.appendChild(tabTokensBtn);
   leftTabsNav.appendChild(tabTemplatesBtn);
+  leftTabsNav.appendChild(tabComponentsBtn);
 
   const leftAside = doc.createElement("aside");
   leftAside.className = "grex-studio-left";
-  leftAside.setAttribute("aria-label", "Palette, Structure, Tokens and Templates");
+  leftAside.setAttribute("aria-label", "Palette, Structure, Tokens, Templates and Components");
   leftAside.appendChild(leftTabsNav);
   leftAside.appendChild(paletteContainer.element);
   leftAside.appendChild(structureNav);
   leftAside.appendChild(themeTokensSection);
   leftAside.appendChild(templatesSection);
+  leftAside.appendChild(componentsSection);
 
   // --- Center Split-Screen Live Preview Pane ---
   const previewSection = doc.createElement("main");
@@ -1949,165 +2058,63 @@ export function mountBuilderStudio(options) {
         }
 
         if (["Heading", "Text", "RichText", "Link", "Button", "Image"].includes(elType)) {
-          const dynSection = doc.createElement("section");
-          dynSection.id = "grex-dynamic-picker";
-          dynSection.className = "grex-inspector-subpanel";
-          dynSection.setAttribute("aria-label", "Dynamic Data Bindings");
-          const dynHeading = Heading({ props: { level: 3, text: "Dynamic Data Picker" } }, { document: doc });
-          dynSection.appendChild(dynHeading.element);
-
-          const bindableProps =
-            elType === "Image"
-              ? ["src", "alt"]
-              : elType === "Link"
-                ? ["text", "href"]
-                : ["text"];
-          const propSelect = doc.createElement("select");
-          for (const bpName of bindableProps) {
-            const opt = doc.createElement("option");
-            opt.value = bpName;
-            opt.textContent = bpName;
-            propSelect.appendChild(opt);
-          }
-          appendLabeledField(dynSection, `dyn-prop-${nid}`, "Target Property", propSelect);
-
-          const tokenSelect = doc.createElement("select");
-          for (const [tokVal, tokLabel] of [
-            ["entry.title", "entry.title"],
-            ["entry.slug", "entry.slug"],
-            ["entry.full_path", "entry.full_path"],
-            ["entry.excerpt", "entry.excerpt"],
-            ["entry.published_at", "entry.published_at"],
-            ["entry.author_name", "entry.author_name"],
-            ["entry.custom_fields.price", "entry.custom_fields.price"],
-            ["term.name", "term.name"],
-            ["site.title", "site.title"],
-            ["site.tagline", "site.tagline"],
-          ]) {
-            const opt = doc.createElement("option");
-            opt.value = tokVal;
-            opt.textContent = tokLabel;
-            tokenSelect.appendChild(opt);
-          }
-          appendLabeledField(dynSection, `dyn-token-${nid}`, "Dynamic Field Source", tokenSelect);
-
-          const bindBtn = doc.createElement("button");
-          bindBtn.type = "button";
-          bindBtn.id = "studio-bind-dynamic-btn";
-          setSafeText(bindBtn, "Bind Field");
-          bindBtn.addEventListener("click", () => {
-            store.bindDynamicField(nid, propSelect.value, `{{ ${tokenSelect.value} }}`);
-          });
-          dynSection.appendChild(bindBtn);
-
-          const bindings = node.bindings || {};
-          const boundKeys = Object.keys(bindings);
-          if (boundKeys.length > 0) {
-            const chipList = doc.createElement("ul");
-            chipList.className = "grex-binding-chips";
-            for (const bk of boundKeys) {
-              const li = doc.createElement("li");
-              const clearB = doc.createElement("button");
-              clearB.type = "button";
-              setSafeText(clearB, `Unbind ${bk}: ${bindings[bk]}`);
-              clearB.addEventListener("click", () => {
-                store.bindDynamicField(nid, bk, "");
-              });
-              li.appendChild(clearB);
-              chipList.appendChild(li);
-            }
-            dynSection.appendChild(chipList);
-          }
-          inspectorAside.appendChild(dynSection);
+          inspectorAside.appendChild(
+            renderDynamicTagPicker({
+              doc,
+              store,
+              node,
+              nid,
+              props,
+              previewClient,
+              appendLabeledField,
+            })
+          );
         }
 
         if (["Grid", "Stack", "Section", "ForEach"].includes(elType)) {
-          const ql = node.queryLoop || {};
-          const qlSection = doc.createElement("section");
-          qlSection.id = "grex-query-loop-panel";
-          qlSection.className = "grex-inspector-subpanel";
-          qlSection.setAttribute("aria-label", "Visual Query Loop Builder");
-          const qlHeading = Heading({ props: { level: 3, text: "Query Loop (ForEach)" } }, { document: doc });
-          qlSection.appendChild(qlHeading.element);
-
-          const qlToggleLbl = doc.createElement("label");
-          qlToggleLbl.className = "grex-field-inline";
-          const qlCheck = doc.createElement("input");
-          qlCheck.type = "checkbox";
-          qlCheck.id = `grex-ql-enabled-${nid}`;
-          qlCheck.checked = Boolean(ql.enabled);
-          const qlSpan = doc.createElement("span");
-          setSafeText(qlSpan, "Bind Container to Query Entries");
-          qlToggleLbl.appendChild(qlCheck);
-          qlToggleLbl.appendChild(qlSpan);
-          qlSection.appendChild(qlToggleLbl);
-
-          const ctSelect = doc.createElement("select");
-          for (const [val, lbl] of [
-            ["", "All Content Types"],
-            ["post", "Posts (post)"],
-            ["page", "Pages (page)"],
-            ["product", "Products (product)"],
-          ]) {
-            const opt = doc.createElement("option");
-            opt.value = val;
-            opt.textContent = lbl;
-            ctSelect.appendChild(opt);
-          }
-          ctSelect.value = ql.content_type || "";
-          appendLabeledField(qlSection, `ql-ct-${nid}`, "Content Type", ctSelect);
-
-          const termInput = doc.createElement("input");
-          termInput.type = "text";
-          termInput.placeholder = "e.g. guides";
-          termInput.value =
-            typeof ql.filter_by_term === "object" && ql.filter_by_term
-              ? ql.filter_by_term.slug || ""
-              : String(ql.filter_by_term || "");
-          appendLabeledField(qlSection, `ql-term-${nid}`, "Filter by Term Slug", termInput);
-
-          const perPageInput = doc.createElement("input");
-          perPageInput.type = "number";
-          perPageInput.value = String(ql.per_page ?? 6);
-          appendLabeledField(qlSection, `ql-per-page-${nid}`, "Items Per Page", perPageInput);
-
-          const sortDirSelect = doc.createElement("select");
-          for (const [sv, sl] of [
-            ["desc", "Newest first (desc)"],
-            ["asc", "Oldest first (asc)"],
-          ]) {
-            const opt = doc.createElement("option");
-            opt.value = sv;
-            opt.textContent = sl;
-            sortDirSelect.appendChild(opt);
-          }
-          sortDirSelect.value = ql.order_dir || "desc";
-          appendLabeledField(qlSection, `ql-sort-dir-${nid}`, "Sort Order", sortDirSelect);
-
-          const saveQl = () => {
-            if (!qlCheck.checked) {
-              store.configureQueryLoop(nid, null);
-              return;
-            }
-            const pp = Number(perPageInput.value);
-            const termSlug = termInput.value.trim();
-            store.configureQueryLoop(nid, {
-              enabled: true,
-              content_type: ctSelect.value,
-              filter_by_term: termSlug ? { taxonomy: "category", slug: termSlug } : null,
-              per_page: Number.isFinite(pp) && pp > 0 ? pp : 6,
-              order_by: ql.order_by || "published_at",
-              order_dir: sortDirSelect.value,
-            });
-          };
-          qlCheck.addEventListener("change", saveQl);
-          ctSelect.addEventListener("change", saveQl);
-          termInput.addEventListener("change", saveQl);
-          perPageInput.addEventListener("change", saveQl);
-          sortDirSelect.addEventListener("change", saveQl);
-
-          inspectorAside.appendChild(qlSection);
+          inspectorAside.appendChild(
+            renderQueryLoopInspector({
+              doc,
+              store,
+              node,
+              nid,
+              transport,
+              appendLabeledField,
+            })
+          );
         }
+
+        inspectorAside.appendChild(
+          renderVisibilityRuleEditor({
+            doc,
+            store,
+            node,
+            nid,
+            transport,
+            appendLabeledField,
+          })
+        );
+
+        inspectorAside.appendChild(
+          renderComponentInspector({
+            doc,
+            store,
+            node,
+            nid,
+            elType,
+            transport,
+            appendLabeledField,
+            onEditMaster: (compIdOrSlug) => {
+              selectedCompIdSignal.set(compIdOrSlug);
+              showLeftTab("components");
+              if (transport && typeof transport.listComponentRevisions === "function") {
+                void transport.listComponentRevisions(compIdOrSlug).then((r) => {
+                  if (r && r.ok) compRevisionsSignal.set(r.data?.revisions || []);
+                });
+              }
+            },
+          })
+        );
 
         // --- Structured Visual Style Inspector (Scoped to activeBreakpoint & Class/Node) ---
         const styleTargetObj = activeCls && clsReg[activeCls] ? clsReg[activeCls] : (node.styles || {});
@@ -2174,6 +2181,24 @@ export function mountBuilderStudio(options) {
         }
       }
       inspectorAside.appendChild(diagList);
+    })
+  );
+
+  disposers.push(
+    effect(() => {
+      if (!store.globalComponents) {
+        return;
+      }
+      renderComponentsStudioPanel({
+        doc,
+        store,
+        transport,
+        container: componentsSection,
+        selectedComponentIdSignal: selectedCompIdSignal,
+        revisionsSignal: compRevisionsSignal,
+        feedbackSignal: compFeedbackSignal,
+        appendLabeledField,
+      });
     })
   );
 

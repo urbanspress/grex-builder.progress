@@ -10,6 +10,10 @@ import {
   isSafeUrl,
 } from "./grex.js";
 import { cloneJson } from "./schema.js";
+import {
+  formatDynamicValue,
+  normalizeQueryDescriptor,
+} from "./nextgen.js";
 
 export const TEMPLATE_SLOTS = Object.freeze([
   "header",
@@ -395,16 +399,26 @@ export function detectTemplateConflicts(templates) {
  * @returns {object}
  */
 export function normalizeQueryLoopConfig(raw = {}) {
-  const perPageNum = Number(raw.per_page ?? 12);
-  const perPage = Number.isFinite(perPageNum) ? Math.max(1, Math.min(50, Math.trunc(perPageNum))) : 12;
+  const hasDescriptor = Boolean(
+    raw.source_table ||
+    Array.isArray(raw.taxonomy_terms) ||
+    Array.isArray(raw.filters) ||
+    Array.isArray(raw.sort) ||
+    raw.limit !== undefined ||
+    raw.offset !== undefined
+  );
+  const descriptor = hasDescriptor ? normalizeQueryDescriptor(raw) : null;
+
+  const perPageNum = descriptor ? descriptor.limit : Number(raw.per_page ?? 12);
+  const perPage = Number.isFinite(perPageNum) ? Math.max(1, Math.min(100, Math.trunc(perPageNum))) : 12;
   const pageNum = Number(raw.page ?? 1);
   const page = Number.isFinite(pageNum) ? Math.max(1, Math.trunc(pageNum)) : 1;
 
   const allowedOrderBy = new Set(["published_at", "created_at", "updated_at", "title", "id"]);
-  const orderBy = allowedOrderBy.has(String(raw.order_by || raw.sort_by || "published_at"))
-    ? String(raw.order_by || raw.sort_by || "published_at")
-    : "published_at";
-  const orderDir = String(raw.order_dir || raw.sort_dir || "desc").toLowerCase() === "asc" ? "asc" : "desc";
+  const rawOrderBy = descriptor?.sort?.[0]?.field || String(raw.order_by || raw.sort_by || "published_at");
+  const orderBy = allowedOrderBy.has(rawOrderBy) ? rawOrderBy : "published_at";
+  const rawOrderDir = descriptor?.sort?.[0]?.dir || String(raw.order_dir || raw.sort_dir || "desc");
+  const orderDir = String(rawOrderDir).toLowerCase() === "asc" ? "asc" : "desc";
 
   let filterByTerm = null;
   if (raw.filter_by_term && typeof raw.filter_by_term === "object") {
@@ -413,6 +427,11 @@ export function normalizeQueryLoopConfig(raw = {}) {
     if (tax && slug) {
       filterByTerm = { taxonomy: tax, slug };
     }
+  } else if (descriptor?.taxonomy_terms?.length) {
+    filterByTerm = {
+      taxonomy: descriptor.taxonomy_terms[0].taxonomy,
+      slug: descriptor.taxonomy_terms[0].term_slug,
+    };
   }
 
   const customFieldFilters = [];
@@ -430,7 +449,7 @@ export function normalizeQueryLoopConfig(raw = {}) {
 
   return {
     enabled: Boolean(raw.enabled),
-    content_type: String(raw.content_type || "").trim(),
+    content_type: descriptor ? descriptor.content_type_slug : String(raw.content_type || "").trim(),
     filter_by_term: filterByTerm,
     custom_field_filters: customFieldFilters,
     order_by: orderBy,
@@ -440,6 +459,7 @@ export function normalizeQueryLoopConfig(raw = {}) {
     empty_text: typeof raw.empty_text === "string" && raw.empty_text.trim()
       ? raw.empty_text.trim()
       : "No matching entries found.",
+    ...(descriptor || {}),
   };
 }
 
@@ -520,7 +540,7 @@ function formatWireSafeValue(val) {
   return String(val);
 }
 
-function lookupContextToken(tokenPath, ctx) {
+function lookupRawContextToken(tokenPath, ctx) {
   const clean = String(tokenPath || "").trim();
   const entry = ctx.entry || {};
   const term = ctx.term || {};
@@ -528,55 +548,101 @@ function lookupContextToken(tokenPath, ctx) {
 
   if (clean.startsWith("entry.custom_fields.")) {
     const fieldKey = clean.slice("entry.custom_fields.".length);
-    return formatWireSafeValue(entry.custom_fields?.[fieldKey]);
+    return entry.custom_fields?.[fieldKey];
   }
   if (clean.startsWith("entry.")) {
     const prop = clean.slice("entry.".length);
     if (prop === "slug" && !entry.slug && entry.full_path) {
-      return formatWireSafeValue(entry.full_path);
+      return entry.full_path;
     }
-    return formatWireSafeValue(entry[prop]);
+    return entry[prop] !== undefined ? entry[prop] : entry.custom_fields?.[prop];
+  }
+  if (clean.startsWith("product.")) {
+    const prop = clean.slice("product.".length);
+    const prod = ctx.product || entry;
+    return prod[prop] !== undefined ? prod[prop] : prod.custom_fields?.[prop];
+  }
+  if (clean.startsWith("book.")) {
+    const prop = clean.slice("book.".length);
+    const book = ctx.book || entry;
+    return book[prop] !== undefined ? book[prop] : book.custom_fields?.[prop];
+  }
+  if (clean.startsWith("author.")) {
+    const prop = clean.slice("author.".length);
+    const author = ctx.author || entry;
+    return author[prop] !== undefined ? author[prop] : author.custom_fields?.[prop];
+  }
+  if (clean.startsWith("order.")) {
+    const prop = clean.slice("order.".length);
+    const order = ctx.order || entry;
+    return order[prop];
+  }
+  if (clean.startsWith("media.")) {
+    const prop = clean.slice("media.".length);
+    const mediaItem = ctx.mediaItem || (Array.isArray(ctx.media) ? ctx.media[0] : ctx.media) || {};
+    if (prop === "url" && !mediaItem.url && entry.featured_image) {
+      return entry.featured_image;
+    }
+    return mediaItem[prop];
   }
   if (clean.startsWith("term.")) {
     const prop = clean.slice("term.".length);
-    return formatWireSafeValue(term[prop]);
+    return term[prop];
   }
   if (clean.startsWith("site.")) {
     const prop = clean.slice("site.".length);
-    return formatWireSafeValue(site[prop]);
+    return site[prop];
+  }
+  if (clean === "query.total_count" || clean === "query.count") {
+    return ctx.query?.total_count ?? ctx.query_count ?? (Array.isArray(ctx.entries) ? ctx.entries.length : 0);
+  }
+  if (clean === "user.role") {
+    return ctx.user?.role ?? ctx.user_role ?? "guest";
   }
 
   // Legacy single-brace GrabLab tokens
   switch (clean) {
     case "title":
     case "page_title":
-      return formatWireSafeValue(entry.title || site.title);
+      return entry.title || site.title;
     case "full_path":
-      return formatWireSafeValue(entry.full_path || (entry.slug ? `/${entry.slug}` : "/"));
+      return entry.full_path || (entry.slug ? `/${entry.slug}` : "/");
     case "excerpt":
-      return formatWireSafeValue(entry.excerpt);
+      return entry.excerpt;
     case "published_at":
-      return formatWireSafeValue(entry.published_at);
+      return entry.published_at;
     case "content_type_label":
-      return formatWireSafeValue(entry.content_type_label || entry.content_type);
+      return entry.content_type_label || entry.content_type;
     case "site_title":
-      return formatWireSafeValue(site.title);
+      return site.title;
     case "site_tagline":
-      return formatWireSafeValue(site.tagline);
+      return site.tagline;
     case "theme_name":
       return "Grex Theme Builder";
     case "theme_slug":
       return "grex-builder";
     case "published_count":
-      return String(Array.isArray(ctx.entries) ? ctx.entries.length : 0);
+      return Array.isArray(ctx.entries) ? ctx.entries.length : 0;
     default:
-      return formatWireSafeValue(ctx[clean]);
+      return ctx[clean];
   }
 }
 
+function lookupContextToken(tokenExpr, ctx) {
+  const rawExpr = String(tokenExpr || "").trim();
+  const pipeIdx = rawExpr.indexOf("|");
+  const tokenPath = pipeIdx > 0 ? rawExpr.slice(0, pipeIdx).trim() : rawExpr;
+  const formatter = pipeIdx > 0 ? rawExpr.slice(pipeIdx + 1).trim() : "";
+  const rawVal = lookupRawContextToken(tokenPath, ctx);
+  if (formatter) {
+    return formatDynamicValue(rawVal, formatter);
+  }
+  return formatWireSafeValue(rawVal);
+}
+
 /**
- * Resolve `{{ entry.* }}`, `{{ term.* }}`, `{{ site.* }}` and `{token}` expressions
- * with exact GrabDecimal/GrabInteger base-10 string preservation.
+ * Resolve `{{ entry.* }}`, `{{ term.* }}`, `{{ site.* }}` and `{token}` / `{product.price_cents|currency_usd}`
+ * expressions with exact GrabDecimal/GrabInteger/int64 base-10 string preservation.
  *
  * @param {string} rawText
  * @param {object} [context]
@@ -587,10 +653,10 @@ export function resolveDynamicExpression(rawText, context = {}) {
     return rawText == null ? "" : formatWireSafeValue(rawText);
   }
   const ctx = context || {};
-  let out = rawText.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_m, key) =>
+  let out = rawText.replace(/\{\{\s*([a-zA-Z0-9_.-]+(?:\s*\|\s*[a-zA-Z0-9_:-]+)?)\s*\}\}/g, (_m, key) =>
     lookupContextToken(key, ctx)
   );
-  out = out.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
+  out = out.replace(/\{([a-zA-Z0-9_.-]+(?:\|[a-zA-Z0-9_:-]+)?)\}/g, (match, key) => {
     const resolved = lookupContextToken(key, ctx);
     return resolved !== "" ? resolved : match;
   });

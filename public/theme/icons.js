@@ -13,6 +13,11 @@ const GREX_ICON_PATHS = Object.freeze({
   undo: "M9 14L4 9l5-5m-5 5h11a5 5 0 1 1 0 10h-3",
   redo: "M15 14l5-5-5-5m5 5H9a5 5 0 1 0 0 10h3",
   save: "M5 3h11l4 4v14H5V3zm3 0v6h7V3m-7 12h8",
+  query: "M4 6h16M4 12h10M4 18h7m9-4l3 3-3 3",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  component: "M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2zm0 0v9m8-4.5L12 11 4 6.5",
+  tag: "M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z",
+  rollback: "M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5",
 });
 
 /**

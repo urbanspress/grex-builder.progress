@@ -17,6 +17,7 @@ import {
   batch,
   signal,
   effect,
+  renderElement,
   renderNode,
 } from "./grex.js";
 import {
@@ -32,16 +33,106 @@ import {
   filterPreviewEntries,
   resolveDynamicProps,
 } from "./templates.js";
+import {
+  evaluateVisibilityRulesLocal,
+  resolveComponentPropsContext,
+} from "./nextgen.js";
 
 if (!("ForEach" in ELEMENT_REGISTRY)) {
   registerElementType("ForEach", (config = {}, options = {}) => ForEach(config, options));
+}
+if (!("GrabComponent" in ELEMENT_REGISTRY)) {
+  registerElementType("GrabComponent", (config = {}, options = {}) => {
+    const doc = options.document || globalThis.document;
+    const childInstances = Array.isArray(config.children)
+      ? config.children.map((ch) => renderNode(ch, { document: doc }))
+      : [];
+    const base = renderElement(
+      {
+        tag: "grab-component",
+        attrs: config.attrs || {},
+        children: childInstances.map((ci) => ci.element),
+      },
+      { document: doc }
+    );
+    return {
+      element: base.element,
+      dispose() {
+        base.dispose();
+        for (const ci of childInstances) {
+          ci.dispose();
+        }
+      },
+    };
+  });
+}
+
+function isNodeVisibleInContext(rawNode, ctx) {
+  if (!rawNode || typeof rawNode !== "object" || !ctx) {
+    return true;
+  }
+  const nid = getNodeId(rawNode);
+  if (nid && ctx.serverVisibilityMap && nid in ctx.serverVisibilityMap) {
+    return Boolean(ctx.serverVisibilityMap[nid]);
+  }
+  if (rawNode.visibility_rules && typeof rawNode.visibility_rules === "object") {
+    return evaluateVisibilityRulesLocal(rawNode.visibility_rules, ctx.visibilitySimulation || {});
+  }
+  return true;
+}
+
+function findGlobalComponent(ctx, rawNode) {
+  const list = Array.isArray(ctx?.globalComponents) ? ctx.globalComponents : [];
+  const props = rawNode?.props || {};
+  const cid = String(props.component_id || "").trim();
+  const slug = String(props.slug || props.name || "").trim();
+  return list.find((c) => (cid && c.id === cid) || (slug && c.slug === slug)) || null;
 }
 
 function buildPreviewGrexTree(rawNode, partsMap, ctx, depth = 0) {
   if (!rawNode || typeof rawNode !== "object" || depth > 24) {
     return rawNode;
   }
+  if (!isNodeVisibleInContext(rawNode, ctx)) {
+    return null;
+  }
   const elType = getNodeElementType(rawNode);
+
+  if (elType === "SyncedComponent" || elType === "GlobalComponent") {
+    const slug = String(rawNode?.props?.slug || rawNode?.props?.name || "component").trim() || "component";
+    const comp = findGlobalComponent(ctx, rawNode);
+    const attrs = {
+      name: slug,
+      ...(rawNode?.props?.class ? { class: rawNode.props.class } : {}),
+    };
+    if (comp) {
+      if (comp.id) {
+        attrs["data-component-id"] = comp.id;
+      }
+      if (comp.visibility_rules && !evaluateVisibilityRulesLocal(comp.visibility_rules, ctx?.visibilitySimulation || {})) {
+        return null;
+      }
+      const mergedProps = resolveComponentPropsContext(comp.prop_schema || {}, rawNode?.props?.overrides || {});
+      const compCtx = ctx ? { ...ctx, ...mergedProps } : mergedProps;
+      const renderedChild = comp.tree ? buildPreviewGrexTree(comp.tree, partsMap, compCtx, depth + 1) : null;
+      return {
+        type: "GrabComponent",
+        attrs,
+        children: renderedChild ? [renderedChild] : [],
+      };
+    }
+    return {
+      type: "GrabComponent",
+      attrs,
+      children: [
+        {
+          type: "Text",
+          tag: "p",
+          props: { text: `Synced Component: ${slug}` },
+        },
+      ],
+    };
+  }
 
   if (elType === "TemplatePart") {
     const partName = String(rawNode?.props?.name || "").trim();
@@ -140,9 +231,9 @@ function buildPreviewGrexTree(rawNode, partsMap, ctx, depth = 0) {
   }
 
   if (Array.isArray(rawNode.children) && rawNode.children.length > 0) {
-    grexNode.children = rawNode.children.map((ch) =>
-      buildPreviewGrexTree(ch, partsMap, ctx, depth + 1)
-    );
+    grexNode.children = rawNode.children
+      .map((ch) => buildPreviewGrexTree(ch, partsMap, ctx, depth + 1))
+      .filter((ch) => ch !== null && ch !== undefined);
   }
 
   return grexNode;
@@ -167,7 +258,7 @@ function assertValidAllowedOrigins(allowedOrigins) {
   return clean;
 }
 
-function markNodeIds(domEl, node, partsMap) {
+function markNodeIds(domEl, node, partsMap, ctx = null) {
   if (!domEl || !node || typeof node !== "object") {
     return;
   }
@@ -176,24 +267,32 @@ function markNodeIds(domEl, node, partsMap) {
     domEl.setAttribute("data-grex-id", nid);
   }
   const elType = getNodeElementType(node);
-  if (elType === "ForEach" || (node.queryLoop && node.queryLoop.enabled === true)) {
+  if (
+    elType === "ForEach" ||
+    elType === "SyncedComponent" ||
+    elType === "GlobalComponent" ||
+    (node.queryLoop && node.queryLoop.enabled === true)
+  ) {
     return;
   }
   if (Array.isArray(node.children) && Array.isArray(domEl.children)) {
     const domKids = Array.from(domEl.children);
     let domIdx = 0;
     for (const child of node.children) {
+      if (!isNodeVisibleInContext(child, ctx)) {
+        continue;
+      }
       if (getNodeElementType(child) === "TemplatePart") {
         const partName = String(child?.props?.name || "").trim();
         const partNode = partsMap[partName];
         if (partNode && domKids[domIdx]) {
-          markNodeIds(domKids[domIdx], partNode, partsMap);
+          markNodeIds(domKids[domIdx], partNode, partsMap, ctx);
           domIdx += 1;
         }
         continue;
       }
       if (domKids[domIdx]) {
-        markNodeIds(domKids[domIdx], child, partsMap);
+        markNodeIds(domKids[domIdx], child, partsMap, ctx);
         domIdx += 1;
       }
     }
@@ -284,10 +383,13 @@ export function mountPreviewHost(options) {
     const slotNode = state.slots[state.slot];
     const partsMap = extractPartsMap(state.slots);
     const grexTree = buildPreviewGrexTree(slotNode, partsMap, ctx, 0);
+    if (!grexTree) {
+      return;
+    }
     const rendered = renderNode(grexTree, { document: doc });
     currentDispose = rendered.dispose;
 
-    markNodeIds(rendered.element, slotNode, partsMap);
+    markNodeIds(rendered.element, slotNode, partsMap, ctx);
     root.appendChild(rendered.element);
 
     const sel = selectedId.get();
@@ -565,7 +667,14 @@ export function createStudioPreviewClient(options) {
     });
     const stopD = store.previewContext
       ? effect(() => {
-          syncContext(store.previewContext.get());
+          const baseCtx = store.previewContext.get() || DEFAULT_PREVIEW_CONTEXT;
+          const mergedCtx = {
+            ...baseCtx,
+            ...(store.globalComponents ? { globalComponents: store.globalComponents.get() } : {}),
+            ...(store.visibilitySimulation ? { visibilitySimulation: store.visibilitySimulation.get() } : {}),
+            ...(store.serverVisibilityMap ? { serverVisibilityMap: store.serverVisibilityMap.get() } : {}),
+          };
+          syncContext(mergedCtx);
         })
       : () => {};
     const stopE = store.activeRevisionPreview

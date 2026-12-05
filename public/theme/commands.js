@@ -25,6 +25,11 @@ import {
   normalizeQueryLoopConfig,
   normalizeTemplateConditions,
 } from "./templates.js";
+import {
+  normalizeComponentSlug,
+  normalizeVisibilityRules,
+  resolveComponentPropsContext,
+} from "./nextgen.js";
 
 export const COMMAND_TYPES = Object.freeze([
   "insertNode",
@@ -44,6 +49,10 @@ export const COMMAND_TYPES = Object.freeze([
   "bindMediaAsset",
   "bindNavigationMenu",
   "applyAiLayout",
+  "configureVisibilityRules",
+  "convertNodeToComponent",
+  "detachComponentInstance",
+  "updateComponentOverrides",
 ]);
 
 export const VALID_BREAKPOINTS = Object.freeze(["base", "tablet", "mobile"]);
@@ -852,7 +861,7 @@ export function executeBuilderCommand(state, rawCommand, meta = {}) {
     }
     const token = rawCommand.token;
     if (typeof token === "string" && token !== "") {
-      if ((prop === "href" || prop === "src") && !isSafeUrl(token) && !/^\{\{\s*[a-zA-Z0-9_.-]+\s*\}\}$/.test(token.trim())) {
+      if ((prop === "href" || prop === "src") && !isSafeUrl(token) && !/^(?:\{\{\s*[a-zA-Z0-9_.-]+(?:\s*\|\s*[a-zA-Z0-9_:-]+)?\s*\}\}|\{[a-zA-Z0-9_.-]+(?:\|[a-zA-Z0-9_:-]+)?\})$/.test(token.trim())) {
         throw new GrexSecurityError(`Unsafe URL in bindDynamicField.${prop}.`);
       }
       if (/<script\b|<iframe\b|<object\b|<div\b|\bon[a-z]+\s*=/i.test(token)) {
@@ -1006,6 +1015,130 @@ export function executeBuilderCommand(state, rawCommand, meta = {}) {
       nextTree: prevTree,
       summary: "Revert Grex AI layout",
       _restore: true,
+    };
+  } else if (type === "configureVisibilityRules") {
+    const slot = String(rawCommand.slot || "home");
+    const nodeId = String(rawCommand.nodeId || "");
+    if (!nextSlots[slot]) {
+      throw new GrexSecurityError(`Unknown template slot "${slot}".`);
+    }
+    touchedSlot = slot;
+    const loc = findNodeLocation(nextSlots[slot], nodeId);
+    if (!loc) {
+      throw new GrexSecurityError(`Node "${nodeId}" not found for configureVisibilityRules.`);
+    }
+    const prevRules = loc.node.visibility_rules ? cloneJson(loc.node.visibility_rules) : null;
+    const nextRules = normalizeVisibilityRules(rawCommand.visibilityRules);
+    if (!nextRules) {
+      delete loc.node.visibility_rules;
+    } else {
+      loc.node.visibility_rules = nextRules;
+    }
+    inverse = {
+      type: "configureVisibilityRules",
+      slot,
+      nodeId,
+      visibilityRules: prevRules,
+    };
+  } else if (type === "convertNodeToComponent") {
+    const slot = String(rawCommand.slot || "home");
+    const nodeId = String(rawCommand.nodeId || "");
+    if (!nextSlots[slot]) {
+      throw new GrexSecurityError(`Unknown template slot "${slot}".`);
+    }
+    touchedSlot = slot;
+    const loc = findNodeLocation(nextSlots[slot], nodeId);
+    if (!loc) {
+      throw new GrexSecurityError(`Node "${nodeId}" not found for convertNodeToComponent.`);
+    }
+    if (!loc.parent) {
+      throw new GrexSecurityError("Cannot convert root slot container into a Synced Component.");
+    }
+    const prevNode = cloneJson(loc.node);
+    let compNode;
+    if (rawCommand.componentNode && typeof rawCommand.componentNode === "object") {
+      compNode = normalizeStudioNode(rawCommand.componentNode, "cmp");
+      compNode.id = nodeId;
+      compNode.props = { ...(compNode.props || {}), id: nodeId };
+    } else {
+      const slug = normalizeComponentSlug(rawCommand.slug || rawCommand.name || "component");
+      compNode = normalizeStudioNode(
+        {
+          id: nodeId,
+          element: "SyncedComponent",
+          tag: "grab-component",
+          props: {
+            id: nodeId,
+            name: slug,
+            slug,
+            ...(rawCommand.componentId ? { component_id: String(rawCommand.componentId) } : {}),
+            overrides: cloneJson(rawCommand.overrides || {}),
+          },
+        },
+        "cmp"
+      );
+    }
+    loc.parent.children[loc.index] = compNode;
+    inverse = {
+      type: "detachComponentInstance",
+      slot,
+      nodeId,
+      detachedTree: prevNode,
+    };
+  } else if (type === "detachComponentInstance") {
+    const slot = String(rawCommand.slot || "home");
+    const nodeId = String(rawCommand.nodeId || "");
+    if (!nextSlots[slot]) {
+      throw new GrexSecurityError(`Unknown template slot "${slot}".`);
+    }
+    touchedSlot = slot;
+    const loc = findNodeLocation(nextSlots[slot], nodeId);
+    if (!loc) {
+      throw new GrexSecurityError(`Node "${nodeId}" not found for detachComponentInstance.`);
+    }
+    if (!loc.parent) {
+      throw new GrexSecurityError("Cannot detach root slot container.");
+    }
+    const prevCompNode = cloneJson(loc.node);
+    const rawDetached = rawCommand.detachedTree;
+    if (!rawDetached || typeof rawDetached !== "object") {
+      throw new GrexSecurityError("detachComponentInstance requires a detachedTree object.");
+    }
+    const detachedNode = normalizeStudioNode(cloneJson(rawDetached), "detached");
+    detachedNode.id = nodeId;
+    detachedNode.props = { ...(detachedNode.props || {}), id: nodeId };
+    loc.parent.children[loc.index] = detachedNode;
+    inverse = {
+      type: "convertNodeToComponent",
+      slot,
+      nodeId,
+      componentNode: prevCompNode,
+    };
+  } else if (type === "updateComponentOverrides") {
+    const slot = String(rawCommand.slot || "home");
+    const nodeId = String(rawCommand.nodeId || "");
+    if (!nextSlots[slot]) {
+      throw new GrexSecurityError(`Unknown template slot "${slot}".`);
+    }
+    touchedSlot = slot;
+    const loc = findNodeLocation(nextSlots[slot], nodeId);
+    if (!loc) {
+      throw new GrexSecurityError(`Node "${nodeId}" not found for updateComponentOverrides.`);
+    }
+    const elType = getNodeElementType(loc.node);
+    if (elType !== "SyncedComponent" && elType !== "GlobalComponent") {
+      throw new GrexSecurityError("updateComponentOverrides requires a SyncedComponent node.");
+    }
+    loc.node.props = loc.node.props || {};
+    const prevOverrides = cloneJson(loc.node.props.overrides || {});
+    const merged = resolveComponentPropsContext(rawCommand.propSchema || {}, rawCommand.overrides || {});
+    loc.node.props.overrides = merged;
+    inverse = {
+      type: "updateComponentOverrides",
+      slot,
+      nodeId,
+      overrides: prevOverrides,
+      propSchema: cloneJson(rawCommand.propSchema || {}),
     };
   }
 

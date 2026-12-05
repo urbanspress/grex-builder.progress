@@ -117,11 +117,13 @@ def test_grab_static_checks():
 
     run_cmd([GRAB_BIN, "check", "--db-config", "grab.data.json", "migrations/001_studio_schema.grab"])
     run_cmd([GRAB_BIN, "check", "--db-config", "grab.data.json", "migrations/002_revisions_schema.grab"])
+    run_cmd([GRAB_BIN, "check", "--db-config", "grab.data.json", "migrations/003_nextgen_m2b_schema.grab"])
     run_cmd([GRAB_BIN, "check", "--platform-config", "grab.platform.json", "src/studio.grab"])
 
     for rel in [
         "migrations/001_studio_schema.grab",
         "migrations/002_revisions_schema.grab",
+        "migrations/003_nextgen_m2b_schema.grab",
         "src/studio.grab",
     ]:
         p = ROOT_DIR / rel
@@ -201,6 +203,7 @@ def test_node_unit_and_dom_suite():
         "tests/unit_v03_conditional_dynamic.test.js",
         "tests/unit_v04_revisions_ai.test.js",
         "tests/unit_v100_production_audit.test.js",
+        "tests/unit_m2b_nextgen.test.js",
     ])
     assert "fail 0" in res.stdout or res.returncode == 0, res.stdout
 
@@ -245,6 +248,18 @@ def test_live_studio_server():
                 "--allow-db",
                 "main:migrate",
                 "migrations/002_revisions_schema.grab",
+            ],
+            cwd=tmp,
+        )
+        run_cmd(
+            [
+                GRAB_BIN,
+                "migrate",
+                "--db-config",
+                "grab.data.json",
+                "--allow-db",
+                "main:migrate",
+                "migrations/003_nextgen_m2b_schema.grab",
             ],
             cwd=tmp,
         )
@@ -669,6 +684,138 @@ def test_live_studio_server():
             st, _, _, _, cmds_res = http_req(port, "GET", "/api/studio/commands")
             assert st == 200 and cmds_res["ok"] is True, cmds_res
             assert any(c["actor"] == "groxy-ai" and c["command_type"] == "applyAiLayout" for c in cmds_res["commands"]), cmds_res
+
+            # --- Milestone 2B Live Server Gates ---
+            # 1. POST /api/query/preview with products + int64 filter + WHERE EXISTS taxonomy
+            st, _, _, _, qp_res = http_req(
+                port,
+                "POST",
+                "/api/query/preview",
+                {
+                    "query_descriptor": {
+                        "source_table": "products",
+                        "taxonomy_terms": [{"taxonomy": "category", "term_slug": "guides"}],
+                        "filters": [{"field": "price_cents", "op": "gte", "value": "1000"}],
+                        "limit": 10,
+                        "offset": 0,
+                    }
+                },
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 200 and len(qp_res["items"]) == 1 and qp_res["items"][0]["price_cents_str"] == "1995", qp_res
+            assert "EXISTS (SELECT 1 FROM entry_terms" in qp_res["compiled_sql"], qp_res
+
+            # Reject float on int64 filter
+            st, _, _, _, qp_bad = http_req(
+                port,
+                "POST",
+                "/api/query/preview",
+                {"query_descriptor": {"source_table": "products", "filters": [{"field": "price_cents", "op": "eq", "value": "19.95"}]}},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 422 and qp_bad["error"] == "invalid_query_descriptor", qp_bad
+
+            # 2. POST/GET/DELETE /api/query-loops
+            st, _, _, _, ql_cr = http_req(
+                port,
+                "POST",
+                "/api/query-loops",
+                {"slug": "featured-products", "name": "Featured Products", "descriptor": {"source_table": "products", "limit": 5}},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 201 and ql_cr["query_loop"]["slug"] == "featured-products", ql_cr
+            ql_id = ql_cr["query_loop"]["id"]
+            st, _, _, _, ql_list = http_req(port, "GET", "/api/query-loops")
+            assert st == 200 and any(x["id"] == ql_id for x in ql_list["query_loops"]), ql_list
+            st, _, _, _, ql_del = http_req(port, "DELETE", f"/api/query-loops/{ql_id}", headers={"X-CSRF-Token": csrf})
+            assert st == 200 and ql_del["ok"] is True, ql_del
+
+            # 3. POST /api/visibility/evaluate -> hidden node never emits into rendered_html
+            vis_tree = {
+                "id": "vis-card",
+                "element": "Section",
+                "tag": "section",
+                "visibility_rules": {"mode": "all", "rules": [{"subject": "user.role", "op": "eq", "value": "admin"}]},
+                "children": [{"id": "vis-txt", "element": "Text", "props": {"text": "Secret Admin Only"}}],
+            }
+            st, _, _, _, vis_guest = http_req(
+                port,
+                "POST",
+                "/api/visibility/evaluate",
+                {"visibility_rules": vis_tree["visibility_rules"], "context": {"user_role": "guest", "is_authenticated": False}, "tree": vis_tree},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 200 and vis_guest["visible"] is False and vis_guest["rendered_html"] == "", vis_guest
+            st, _, _, _, vis_admin = http_req(
+                port,
+                "POST",
+                "/api/visibility/evaluate",
+                {"visibility_rules": vis_tree["visibility_rules"], "context": {"user_role": "admin", "is_authenticated": True}, "tree": vis_tree},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 200 and vis_admin["visible"] is True and "Secret Admin Only" in vis_admin["rendered_html"] and "<div" not in vis_admin["rendered_html"].lower(), vis_admin
+
+            # 4. Global Synced <grab-component> lifecycle: create -> register usage -> 409 component_in_use -> patch -> SHA-256 rollback -> detach -> delete
+            st, _, _, _, cmp_cr = http_req(
+                port,
+                "POST",
+                "/api/components",
+                {
+                    "slug": "hero-callout",
+                    "name": "Hero Callout",
+                    "category": "hero",
+                    "tree": {"id": "hc-root", "element": "Section", "tag": "section", "children": [{"id": "hc-h", "element": "Heading", "props": {"level": 2, "text": "v1 Callout"}}]},
+                },
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 201 and cmp_cr["component"]["version"] == 1, cmp_cr
+            cmp_id = cmp_cr["component"]["id"]
+            v1_sha = cmp_cr["component"]["content_sha256"]
+
+            st, _, _, _, u_cr = http_req(
+                port,
+                "POST",
+                f"/api/components/{cmp_id}/usages",
+                {"scope_type": "template", "scope_key": "home", "node_id": "node-hc-1", "overrides": {}},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 201, u_cr
+
+            st, _, _, _, del_409 = http_req(port, "DELETE", f"/api/components/{cmp_id}", headers={"X-CSRF-Token": csrf})
+            assert st == 409 and del_409["error"] == "component_in_use" and len(del_409["usages"]) == 1, del_409
+
+            st, _, _, _, cmp_upd = http_req(
+                port,
+                "PATCH",
+                f"/api/components/{cmp_id}",
+                {
+                    "tree": {"id": "hc-root", "element": "Section", "tag": "section", "children": [{"id": "hc-h", "element": "Heading", "props": {"level": 2, "text": "v2 Updated"}}]},
+                    "change_note": "Update copy to v2",
+                },
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 200 and cmp_upd["component"]["version"] == 2 and cmp_upd["propagated_usages_count"] == 1, cmp_upd
+
+            st, _, _, _, cmp_rb = http_req(
+                port,
+                "POST",
+                f"/api/components/{cmp_id}/rollback",
+                {"target_sha256": v1_sha},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 200 and cmp_rb["rolled_back_to_version"] == 1 and cmp_rb["component"]["version"] == 3 and cmp_rb["component"]["content_sha256"] == v1_sha, cmp_rb
+
+            st, _, _, _, cmp_det = http_req(
+                port,
+                "POST",
+                f"/api/components/{cmp_id}/detach",
+                {"scope_type": "template", "scope_key": "home", "node_id": "node-hc-1"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert st == 200 and cmp_det["detached"] is True, cmp_det
+
+            st, _, _, _, del_200 = http_req(port, "DELETE", f"/api/components/{cmp_id}", headers={"X-CSRF-Token": csrf})
+            assert st == 200 and del_200["ok"] is True, del_200
         finally:
             proc.terminate()
             proc.wait(timeout=5)

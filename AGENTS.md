@@ -16,6 +16,7 @@ Before designing, editing, or reviewing any file, read [GREX-BUILDER-EXPERT.md](
   1. Run `grab check` and `grab format` verification on any `.grab` / `.grab.html` files.
   2. Run the full automated unit, DOM, accessibility (`auditAccessibility()`), and GrabLab integration test suite with **100% passing results**.
   3. Verify zero wrapper `<div>` elements in all rendered canvas and editor outputs.
+- **Vibe Run Summary PDF Gate:** At the end of every implementation run, every agent MUST generate a numbered `specifications/VIBE-RUN-SUMMARY-XXX.pdf` report via `grab report pdf --dir C:\Development\grex-builder.progress` (or `CGO_ENABLED=0 go -C C:\Development\grab.progress run ./cmd/grab report pdf --dir C:\Development\grex-builder.progress`) documenting the run's verified changes and test outcomes.
 - **Two-Repository Workflow & Release Protection:**
   - `origin` (`https://github.com/urbanspress/grex-builder.progress.git`): Active development repository for ongoing work, specifications, and in-progress milestone commits.
   - `stable` (`https://github.com/urbanspress/grex-builder.stable.git`): Production release repository for 100% verified milestone releases only.

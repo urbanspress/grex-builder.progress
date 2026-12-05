@@ -14,6 +14,7 @@ import {
   normalizeStyleProperty,
   validateTokenValue,
 } from "./grex.js";
+import { normalizeQueryDescriptor, normalizeVisibilityRules } from "./nextgen.js";
 
 export const MAX_NESTING_DEPTH = 24;
 export const REQUIRED_SLOTS = Object.freeze(["home", "single", "archive", "404"]);
@@ -64,6 +65,8 @@ const DEFAULT_TAG_MAP = Object.freeze({
   Modal: "dialog",
   Nav: "nav",
   ForEach: "ul",
+  SyncedComponent: "grab-component",
+  GlobalComponent: "grab-component",
 });
 
 /**
@@ -142,7 +145,8 @@ export function getNodeTag(node) {
 function isBindingToken(val) {
   return (
     typeof val === "string" &&
-    (/^\{[a-zA-Z0-9_]+\}$/.test(val.trim()) || /^\{\{\s*[a-zA-Z0-9_.-]+\s*\}\}$/.test(val.trim()))
+    (/^\{[a-zA-Z0-9_.-]+(?:\|[a-zA-Z0-9_:-]+)?\}$/.test(val.trim()) ||
+      /^\{\{\s*[a-zA-Z0-9_.-]+(?:\s*\|\s*[a-zA-Z0-9_:-]+)?\s*\}\}$/.test(val.trim()))
   );
 }
 
@@ -161,7 +165,11 @@ export function assertNodeSecurityInvariants(node, depth = 0) {
   }
 
   const elType = getNodeElementType(node);
-  const isWrapperAllowed = elType === "Fragment" || elType === "TemplatePart";
+  const isWrapperAllowed =
+    elType === "Fragment" ||
+    elType === "TemplatePart" ||
+    elType === "SyncedComponent" ||
+    elType === "GlobalComponent";
   if (!isWrapperAllowed && !(elType in CATALOG.elements)) {
     throw new GrexSecurityError(`Unsupported or unknown Grex element "${elType}".`);
   }
@@ -171,7 +179,11 @@ export function assertNodeSecurityInvariants(node, depth = 0) {
     if (FORBIDDEN_TAGS.has(tag)) {
       throw new GrexSecurityError(`Disallowed HTML tag "<${tag}>" rejected by Grex security policy.`);
     }
-    if (!isWrapperAllowed) {
+    if (elType === "SyncedComponent" || elType === "GlobalComponent") {
+      if (tag !== "grab-component" && tag !== "section") {
+        throw new GrexSecurityError(`Tag "<${tag}>" is not allowed on ${elType} (allowed: grab-component, section).`);
+      }
+    } else if (!isWrapperAllowed) {
       const def = CATALOG.elements[elType];
       if (!def.allowedTags.includes(tag)) {
         throw new GrexSecurityError(
@@ -227,6 +239,13 @@ export function assertNodeSecurityInvariants(node, depth = 0) {
     }
   }
 
+  if (node.visibility_rules !== undefined && node.visibility_rules !== null) {
+    normalizeVisibilityRules(node.visibility_rules);
+  }
+  if (node.queryLoop && typeof node.queryLoop === "object" && node.queryLoop.source_table) {
+    normalizeQueryDescriptor(node.queryLoop);
+  }
+
   if (Array.isArray(node.children)) {
     for (const child of node.children) {
       assertNodeSecurityInvariants(child, depth + 1);
@@ -268,6 +287,20 @@ export function toGrexJsNode(node, partsMap = {}, depth = 0) {
       id: nodeId,
       tag: "section",
       props: { label: partName ? `Template part ${partName}` : "Template part" },
+      attrs,
+      styles: node.styles ? cloneJson(node.styles) : undefined,
+      children: [],
+    };
+  }
+
+  if (elType === "SyncedComponent" || elType === "GlobalComponent") {
+    const compSlug = String(rawProps.slug || rawProps.name || "component").trim() || "component";
+    attrs["data-grab-component"] = compSlug;
+    return {
+      type: "Section",
+      id: nodeId,
+      tag: "section",
+      props: { label: `Synced component ${compSlug}` },
       attrs,
       styles: node.styles ? cloneJson(node.styles) : undefined,
       children: [],
@@ -417,9 +450,19 @@ export function normalizeStudioNode(node, fallbackPrefix = "el") {
   if (node.queryLoop && typeof node.queryLoop === "object") {
     out.queryLoop = cloneJson(node.queryLoop);
   }
+  if (node.visibility_rules && typeof node.visibility_rules === "object") {
+    out.visibility_rules = cloneJson(node.visibility_rules);
+  }
   if (node.bindings && typeof node.bindings === "object" && Object.keys(node.bindings).length > 0) {
     out.bindings = cloneJson(node.bindings);
   }
+  if (node.visibility_rules !== undefined && node.visibility_rules !== null) {
+    normalizeVisibilityRules(node.visibility_rules);
+  }
+  if (node.queryLoop && typeof node.queryLoop === "object" && node.queryLoop.source_table) {
+    normalizeQueryDescriptor(node.queryLoop);
+  }
+
   if (Array.isArray(node.children)) {
     out.children = node.children.map((child, idx) =>
       normalizeStudioNode(child, `${elType.toLowerCase()}-${idx}`)
@@ -503,6 +546,9 @@ function stripForGrabLabExport(node) {
   }
   if (node.queryLoop && typeof node.queryLoop === "object") {
     out.queryLoop = cloneJson(node.queryLoop);
+  }
+  if (node.visibility_rules && typeof node.visibility_rules === "object") {
+    out.visibility_rules = cloneJson(node.visibility_rules);
   }
   if (node.bindings && typeof node.bindings === "object" && Object.keys(node.bindings).length > 0) {
     out.bindings = cloneJson(node.bindings);
